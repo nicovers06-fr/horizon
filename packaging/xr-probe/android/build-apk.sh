@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Builds a signed debug APK, not a store release.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.3.13750724}"
+tools="${ANDROID_BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
+platform="${ANDROID_PLATFORM_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}"
+ndk_clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+export CC_aarch64_linux_android="$ndk_clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_clang"
+# Don't inherit the desktop workspace's unstable rustc options.
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+[[ $CARGO_TARGET_DIR = /* ]] || { echo "CARGO_TARGET_DIR must be absolute" >&2; exit 1; }
+for tool in "$ndk_clang" "$tools/aapt2" "$tools/zipalign" "$tools/apksigner"; do
+  [[ -x $tool ]] || { echo "Missing tool: $tool" >&2; exit 1; }
+done
+[[ -f $platform ]] || { echo "Missing Android platform: $platform" >&2; exit 1; }
+
+out="${1:-$root/out}"
+mkdir -p "$out"
+out=$(cd -- "$out" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$root"
+cargo build --locked --release --lib --target aarch64-linux-android
+: "${XR_LOADER_AAR:=$work/openxr-loader.aar}"
+if [[ ! -f $XR_LOADER_AAR ]]; then
+  curl -fsSL --retry 2 -o "$XR_LOADER_AAR" \
+    https://repo.maven.apache.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.65/openxr_loader_for_android-1.1.65.aar
+fi
+printf '%s  %s\n' a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643 "$XR_LOADER_AAR" | sha256sum --check
+unzip -p "$XR_LOADER_AAR" jni/arm64-v8a/libopenxr_loader.so > "$work/libopenxr_loader.so"
+unzip -p "$XR_LOADER_AAR" META-INF/LICENSE > "$work/OpenXR-Loader-LICENSE.txt"
+"$tools/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" -o "$work/base.apk"
+python3 - "$work" "$CARGO_TARGET_DIR" <<'PY'
+from pathlib import Path
+import sys
+import zipfile
+
+work, target = map(Path, sys.argv[1:])
+with zipfile.ZipFile(work / "base.apk", "a", compression=zipfile.ZIP_STORED) as apk:
+    apk.write(work / "libopenxr_loader.so", "lib/arm64-v8a/libopenxr_loader.so")
+    apk.write(target / "aarch64-linux-android/release/libhorizon_xr_probe.so", "lib/arm64-v8a/libhorizon_xr_probe.so")
+    apk.write(work / "OpenXR-Loader-LICENSE.txt", "assets/licenses/OpenXR-Loader-LICENSE.txt")
+PY
+"$tools/zipalign" -P 16 -f 4 "$work/base.apk" "$work/aligned.apk"
+# Existing debug keystore can be reused for updates. If absent, keep the test key temporary.
+# Public debug credentials are not used to protect any production key or identity.
+key="${XR_DEBUG_KEYSTORE:-$work/debug.keystore}"
+if [[ ! -f $key ]]; then
+  keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey \
+    -dname "CN=Horizon XR local test, O=Development" -keyalg RSA -keysize 2048 -validity 365 >/dev/null
+fi
+"$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+  --ks-pass pass:android --key-pass pass:android --out "$out/horizon-xr-probe-debug.apk" "$work/aligned.apk"
+"$tools/apksigner" verify --verbose "$out/horizon-xr-probe-debug.apk"
+"$tools/zipalign" -c -P 16 4 "$out/horizon-xr-probe-debug.apk"

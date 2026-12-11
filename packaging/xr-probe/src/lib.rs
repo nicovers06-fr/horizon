@@ -1,0 +1,481 @@
+#![cfg(any(target_os = "linux", target_os = "android"))]
+
+mod math;
+mod vulkan;
+
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use ash::vk;
+use glam::{Mat4, Vec3};
+use openxr as xr;
+use vulkan::{Cube, Graphics, Pass, Target};
+
+const STEREO: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
+#[cfg(target_os = "linux")]
+type Platform = ();
+#[cfg(target_os = "android")]
+type Platform = xr::AndroidPlatformInfo;
+
+fn info(message: std::fmt::Arguments<'_>) {
+    #[cfg(target_os = "android")]
+    log::info!("{message}");
+    #[cfg(target_os = "linux")]
+    eprintln!("{message}");
+}
+
+/// Runs a native OpenXR session; the host checks its lifecycle between frames.
+pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
+    // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
+    let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
+    let available = entry.enumerate_extensions()?;
+    ensure!(
+        available.khr_vulkan_enable2,
+        "OpenXR runtime lacks XR_KHR_vulkan_enable2"
+    );
+    let mut extensions = xr::ExtensionSet::default();
+    extensions.khr_vulkan_enable2 = true;
+    #[cfg(target_os = "android")]
+    {
+        ensure!(
+            available.khr_android_create_instance,
+            "runtime lacks XR_KHR_android_create_instance"
+        );
+        extensions.khr_android_create_instance = true;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = &mut extensions;
+    let instance = entry.create_instance(
+        &xr::ApplicationInfo {
+            application_name: "Horizon XR Probe",
+            application_version: 1,
+            engine_name: "Horizon XR",
+            engine_version: 1,
+            api_version: xr::Version::new(1, 0, 0),
+        },
+        &extensions,
+        &[],
+        platform,
+    )?;
+    let props = instance.properties()?;
+    info(format_args!(
+        "OpenXR runtime: {} {}",
+        props.runtime_name, props.runtime_version
+    ));
+    let system = instance.system(xr::FormFactor::HEAD_MOUNTED_DISPLAY)?;
+    let modes = instance.enumerate_environment_blend_modes(system, STEREO)?;
+    let blend = if modes.contains(&xr::EnvironmentBlendMode::OPAQUE) {
+        xr::EnvironmentBlendMode::OPAQUE
+    } else {
+        *modes
+            .first()
+            .context("missing stereo environment blend mode")?
+    };
+    let views = instance.enumerate_view_configuration_views(system, STEREO)?;
+    ensure!(
+        views.len() == 2,
+        "expected exactly two primary stereo views"
+    );
+    let graphics = Graphics::new(&instance, system)?;
+    // SAFETY: Graphics selected this device/queue through OpenXR and outlives the session.
+    let (session, mut wait, mut stream) =
+        unsafe { instance.create_session::<xr::Vulkan>(system, &graphics.binding()) }?;
+    let local =
+        session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
+    let controls = Controls::new(&instance, &session)?;
+    let format = select_format(&session.enumerate_swapchain_formats()?)?;
+    let pass = Pass::new(&graphics, format)?;
+    let [left, right] = [
+        Eye::new(&session, &pass, views[0], format)?,
+        Eye::new(&session, &pass, views[1], format)?,
+    ];
+    let mut eyes = [left, right];
+    let mut events = xr::EventDataBuffer::new();
+    let mut running = false;
+    let mut focused = false;
+    let mut exit_requested = None;
+    let mut center = Vec3::new(0.0, 0.0, -2.0);
+    let mut pending_recenter = None;
+    let mut last_pressed = false;
+    let mut frame_count: u64 = 0;
+    loop {
+        while let Some(event) = instance.poll_event(&mut events)? {
+            match event {
+                xr::Event::SessionStateChanged(e) => {
+                    let state = e.state();
+                    info(format_args!("OpenXR session: {state:?}"));
+                    focused = state == xr::SessionState::FOCUSED;
+                    match state {
+                        xr::SessionState::READY if !running => {
+                            session.begin(STEREO)?;
+                            running = true;
+                        }
+                        xr::SessionState::STOPPING if running => {
+                            session.end()?;
+                            running = false;
+                        }
+                        xr::SessionState::EXITING => return Ok(()),
+                        xr::SessionState::LOSS_PENDING => {
+                            anyhow::bail!("OpenXR session lost; relaunch probe")
+                        }
+                        _ => {}
+                    }
+                }
+                xr::Event::InstanceLossPending(_) => {
+                    anyhow::bail!("OpenXR instance lost; relaunch probe")
+                }
+                xr::Event::ReferenceSpaceChangePending(e)
+                    if e.reference_space_type() == xr::ReferenceSpaceType::LOCAL =>
+                {
+                    pending_recenter = Some(e.change_time())
+                }
+                _ => {}
+            }
+        }
+        if stop() || exit_requested.is_some() {
+            if !running {
+                return Ok(());
+            }
+            if exit_requested.is_none() {
+                session.request_exit()?;
+                exit_requested = Some(std::time::Instant::now());
+            }
+            ensure!(
+                exit_requested.is_none_or(|t| t.elapsed() < Duration::from_secs(3)),
+                "runtime did not stop the session after exit request"
+            );
+        }
+        if !running {
+            std::thread::sleep(Duration::from_millis(32));
+            continue;
+        }
+        let state = wait.wait()?;
+        stream.begin()?;
+        let time = state.predicted_display_time;
+        if !state.should_render {
+            stream.end(time, blend, &[])?;
+            continue;
+        }
+        let rendered = (|| -> Result<Option<Vec<xr::View>>> {
+            let (flags, eyes_now) = session.locate_views(STEREO, time, &local)?;
+            if !flags.contains(
+                xr::ViewStateFlags::POSITION_VALID | xr::ViewStateFlags::ORIENTATION_VALID,
+            ) || eyes_now.len() != 2
+            {
+                return Ok(None);
+            }
+            let hands = if focused {
+                controls.sample(&session, &local, time)?
+            } else {
+                [Hand::default(), Hand::default()]
+            };
+            let pressed = hands.iter().all(|h| h.pressed);
+            if pending_recenter.is_some_and(|change| time.as_nanos() >= change.as_nanos())
+                || pressed && !last_pressed
+            {
+                let left = math::pose(eyes_now[0].pose);
+                let right = math::pose(eyes_now[1].pose);
+                let midpoint = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
+                let forward = -left.z_axis.truncate();
+                let horizontal = Vec3::new(forward.x, 0.0, forward.z)
+                    .try_normalize()
+                    .unwrap_or(Vec3::NEG_Z);
+                center = midpoint + horizontal * 2.0;
+                pending_recenter = None;
+                info(format_args!("Probe recentered"));
+            }
+            last_pressed = pressed;
+            for (eye, view) in eyes.iter_mut().zip(&eyes_now) {
+                let vp = math::projection(view.fov, 0.05, 100.) * math::pose(view.pose).inverse();
+                let mut cubes = Vec::with_capacity(3);
+                cubes.push(Cube {
+                    matrix: vp * Mat4::from_translation(center),
+                    color: [0.2, 1., 0.7, 1.],
+                });
+                for (i, hand) in hands.iter().enumerate() {
+                    if let Some(p) = hand.pose {
+                        let color = match (i, hand.pressed) {
+                            (_, true) => [1., 1., 0.4, 1.],
+                            (0, false) => [1., 0.25, 0.5, 1.],
+                            _ => [0.25, 0.65, 1., 1.],
+                        };
+                        cubes.push(Cube {
+                            matrix: vp * math::pose(p) * Mat4::from_scale(Vec3::splat(0.10)),
+                            color,
+                        });
+                    }
+                }
+                eye.draw(&pass, &cubes)?;
+            }
+            Ok(Some(eyes_now))
+        })();
+
+        match rendered {
+            Ok(Some(views)) => {
+                let layers = [eyes[0].project(&views[0]), eyes[1].project(&views[1])];
+                let layer = xr::CompositionLayerProjection::new()
+                    .space(&local)
+                    .views(&layers);
+                stream.end(time, blend, &[&layer])?;
+                frame_count += 1;
+                if frame_count == 1 || frame_count.is_multiple_of(900) {
+                    info(format_args!("Stereo submissions: {frame_count}"));
+                }
+            }
+            Ok(None) => stream.end(time, blend, &[])?,
+            Err(error) => {
+                let _ = stream.end(time, blend, &[]);
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn select_format(formats: &[u32]) -> Result<vk::Format> {
+    [
+        vk::Format::R8G8B8A8_SRGB,
+        vk::Format::B8G8R8A8_SRGB,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::Format::B8G8R8A8_UNORM,
+    ]
+    .into_iter()
+    .find(|f| formats.contains(&(f.as_raw() as u32)))
+    .context("runtime does not expose a supported four-channel stereo format")
+}
+
+struct Eye<'a> {
+    // Drop Vulkan framebuffers/image views before the runtime swapchain that owns the images.
+    targets: Vec<Target<'a>>,
+    chain: xr::Swapchain<xr::Vulkan>,
+    extent: xr::Extent2Di,
+}
+
+impl<'a> Eye<'a> {
+    fn new(
+        session: &xr::Session<xr::Vulkan>,
+        pass: &Pass<'a>,
+        view: xr::ViewConfigurationView,
+        format: vk::Format,
+    ) -> Result<Self> {
+        let w = view.recommended_image_rect_width;
+        let h = view.recommended_image_rect_height;
+        ensure!(w > 0 && h > 0, "invalid dimensions for XR eye");
+        let chain = session.create_swapchain(&xr::SwapchainCreateInfo {
+            create_flags: xr::SwapchainCreateFlags::EMPTY,
+            usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT,
+            format: format.as_raw() as u32,
+            sample_count: 1,
+            width: w,
+            height: h,
+            face_count: 1,
+            array_size: 1,
+            mip_count: 1,
+        })?;
+        let targets = chain
+            .enumerate_images()?
+            .into_iter()
+            .map(|image| {
+                pass.target(
+                    image,
+                    format,
+                    vk::Extent2D {
+                        width: w,
+                        height: h,
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            targets,
+            chain,
+            extent: xr::Extent2Di {
+                width: i32::try_from(w)?,
+                height: i32::try_from(h)?,
+            },
+        })
+    }
+
+    fn draw(&mut self, pass: &Pass<'_>, cubes: &[Cube]) -> Result<()> {
+        let i = self.chain.acquire_image()? as usize;
+        self.chain.wait_image(xr::Duration::INFINITE)?;
+        let result = self
+            .targets
+            .get(i)
+            .context("invalid acquired image index")
+            .and_then(|target| pass.draw(target, cubes));
+        let released = self.chain.release_image();
+        result?;
+        released?;
+        Ok(())
+    }
+
+    fn project(&self, view: &xr::View) -> xr::CompositionLayerProjectionView<'_, xr::Vulkan> {
+        xr::CompositionLayerProjectionView::new()
+            .pose(view.pose)
+            .fov(view.fov)
+            .sub_image(
+                xr::SwapchainSubImage::new()
+                    .swapchain(&self.chain)
+                    .image_rect(xr::Rect2Di {
+                        offset: xr::Offset2Di { x: 0, y: 0 },
+                        extent: self.extent,
+                    }),
+            )
+    }
+}
+
+#[derive(Default)]
+struct Hand {
+    pose: Option<xr::Posef>,
+    pressed: bool,
+}
+
+struct Controls {
+    set: xr::ActionSet,
+    pose: xr::Action<xr::Posef>,
+    select: xr::Action<bool>,
+    users: [xr::Path; 2],
+    spaces: [xr::Space; 2],
+}
+
+impl Controls {
+    fn new(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Result<Self> {
+        let set = instance.create_action_set("probe", "Horizon XR probe", 0)?;
+        let names = ["/user/hand/left", "/user/hand/right"];
+        let users = [
+            instance.string_to_path(names[0])?,
+            instance.string_to_path(names[1])?,
+        ];
+        let pose = set.create_action::<xr::Posef>("grip", "Controller grip", &users)?;
+        let select = set.create_action::<bool>("select", "Test trigger", &users)?;
+        for (profile, button) in [
+            (
+                "/interaction_profiles/khr/simple_controller",
+                "/input/select/click",
+            ),
+            (
+                "/interaction_profiles/oculus/touch_controller",
+                "/input/trigger/value",
+            ),
+            (
+                "/interaction_profiles/bytedance/pico4_controller",
+                "/input/trigger/value",
+            ),
+        ] {
+            let paths = names
+                .iter()
+                .map(|name| -> Result<_> {
+                    Ok((
+                        instance.string_to_path(&format!("{name}/input/grip/pose"))?,
+                        instance.string_to_path(&format!("{name}{button}"))?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let bindings = paths
+                .into_iter()
+                .flat_map(|(grip, trigger)| {
+                    [
+                        xr::Binding::new(&pose, grip),
+                        xr::Binding::new(&select, trigger),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            match instance
+                .suggest_interaction_profile_bindings(instance.string_to_path(profile)?, &bindings)
+            {
+                Ok(()) => {}
+                Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                    info(format_args!("Profile not exposed: {profile}"))
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        session.attach_action_sets(&[&set])?;
+        let spaces = [
+            pose.create_space(session, users[0], xr::Posef::IDENTITY)?,
+            pose.create_space(session, users[1], xr::Posef::IDENTITY)?,
+        ];
+        Ok(Self {
+            set,
+            pose,
+            select,
+            users,
+            spaces,
+        })
+    }
+
+    fn sample(
+        &self,
+        session: &xr::Session<xr::Vulkan>,
+        local: &xr::Space,
+        time: xr::Time,
+    ) -> Result<[Hand; 2]> {
+        match session.sync_actions(&[xr::ActiveActionSet::new(&self.set)]) {
+            Ok(()) => {}
+            Err(xr::sys::Result::SESSION_NOT_FOCUSED) => {
+                return Ok([Hand::default(), Hand::default()]);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let mut hands = [Hand::default(), Hand::default()];
+        for (i, hand) in hands.iter_mut().enumerate() {
+            if self.pose.is_active(session, self.users[i])? {
+                let location = self.spaces[i].locate(local, time)?;
+                hand.pose = location
+                    .location_flags
+                    .contains(
+                        xr::SpaceLocationFlags::POSITION_VALID
+                            | xr::SpaceLocationFlags::ORIENTATION_VALID,
+                    )
+                    .then_some(location.pose);
+            }
+            let select = self.select.state(session, self.users[i])?;
+            hand.pressed = select.is_active && select.current_state;
+        }
+        Ok(hands)
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    use android_activity::{MainEvent, PollEvent};
+    use std::time::Duration;
+
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_tag("HorizonXR")
+            .with_max_level(log::LevelFilter::Info),
+    );
+    // SAFETY: android-activity owns both handles for the duration of android_main.
+    let platform = unsafe {
+        xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
+    };
+    let mut destroyed = false;
+    let result = run(&platform, || {
+        app.poll_events(Some(Duration::ZERO), |event| {
+            if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
+                destroyed = true;
+            }
+        });
+        destroyed
+    });
+    if let Err(error) = result {
+        log::error!("{error:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negotiated_format_prefers_srgb_and_rejects_noncolor_formats() {
+        let input = [
+            vk::Format::R8G8B8A8_UNORM.as_raw() as _,
+            vk::Format::B8G8R8A8_SRGB.as_raw() as _,
+        ];
+        assert_eq!(select_format(&input).unwrap(), vk::Format::B8G8R8A8_SRGB);
+        assert!(select_format(&[vk::Format::D32_SFLOAT.as_raw() as _]).is_err());
+    }
+}

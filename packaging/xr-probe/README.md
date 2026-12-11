@@ -1,0 +1,66 @@
+# Horizon XR Probe (XR-01)
+
+A deliberately isolated Rust/OpenXR/Vulkan diagnostic, **not the Horizon game**.
+It uses no Minecraft files, network login, tracking uploads, Java game runtime,
+vendor-specific SDK code, or PC streaming. It submits a stationary wireframe
+cube at about two metres and small controller markers to both eyes. Press an
+individual trigger (or the simple-controller Select button) to change that
+marker's colour; press both to recentre the cube horizontally. A runtime
+recenter is applied when its announced reference-space change takes effect.
+
+## Build and validate
+
+Rust 1.95.0 is sufficient for this isolated package. It does not set the
+toolchain for Horizon proper. Run the package tests separately:
+
+```sh
+cd packaging/xr-probe
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo check --locked --target aarch64-linux-android --lib
+cargo check --locked --target aarch64-unknown-linux-gnu
+```
+
+- **Quest 3 / PICO 4:** Linux build host, JDK with keytool, SDK 35,
+  build-tools 35.0.0, NDK 27.3.13750724, Rust target `aarch64-linux-android`.
+  Run `android/build-apk.sh`. The loader is the checksum-pinned Khronos AAR.
+  The output is a **debug-signed test APK**, not ready for store release; to
+  install updates with ADB keep the same test key via `XR_DEBUG_KEYSTORE`.
+  A configured private manufacturer test channel and its signing requirements
+  are separate from producing the APK.
+- **Steam Frame:** Linux host, Rust target `aarch64-unknown-linux-gnu` and
+  Zig 0.15.2. Run `./build-frame.sh`. The ARM64 ELF links against a glibc 2.31
+  baseline. The [Valve Devkit client](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
+  must select **Steam Linux Runtime 3.0 ARM64 (Sniper)**. No Proton, Lepton or
+  streaming. Confirm the installed runtime exposes Vulkan/OpenXR on hardware.
+- **Linux smoke:** `cargo run --locked` tests the same path with an installed
+  OpenXR runtime and Vulkan-capable GPU. Without a runtime, an explicit loader
+  error is expected, not a successful visual test.
+
+## Physical acceptance (not covered by CI)
+
+1. Install the APK on a Quest 3 or PICO 4 using an authorized test route; on
+   Steam Frame add the native ELF through the devkit. Record the headset model,
+   firmware, runtime name/version, and source revision.
+2. Launch on the headset, disconnect from the development machine if used only
+   for installation, then verify both eyes see the same cube with normal
+   stereo parallax and head motion. Verify each controller marker, independent
+   trigger feedback, and both triggers together to recentre. Steam Frame
+   initially uses the runtime's Touch binding; PICO uses the PICO 4 profile
+   if exposed.
+3. Bring up the system menu, resume, suspend and resume, and relaunch. Check
+   no stuck input, black eye, left/right mismatch, crash or spatial jump on
+   a normal focus change. A true session loss currently requests a relaunch
+   rather than recreating the session in place.
+4. Save the `HorizonXR` Android log (e.g. `adb logcat -s HorizonXR`) or
+   Linux process log, and note the first stereo submission count. A built
+   package, headless test, or runtime that only enumerates extensions is
+   not proof of on-device rendering.
+
+The diagnostic waits for Vulkan at each eye's release. Do not extrapolate its
+timings to the game. The next step is to qualify Horizon's wgpu adapter and
+frame ownership without this synchronous diagnostic design.
+
+**Reference:** [OpenXR specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html);
+[openxrs Vulkan usage example](https://docs.rs/crate/openxr/0.22.0/source/examples/vulkan.rs).

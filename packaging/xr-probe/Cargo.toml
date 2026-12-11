@@ -1,0 +1,30 @@
+[package]
+name = "horizon-xr-probe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "LGPL-3.0-or-later"
+publish = false
+
+# The probe does not introduce Vulkan/Android dependencies into the desktop game.
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+anyhow = "1"
+ash = { version = "0.38", default-features = false, features = ["loaded", "debug"] }
+glam = "0.30"
+openxr = "=0.22.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ctrlc = "3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+log = "0.4"
+
+[build-dependencies]
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
