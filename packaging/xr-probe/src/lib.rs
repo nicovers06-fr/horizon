@@ -28,13 +28,16 @@ fn info(message: std::fmt::Arguments<'_>) {
 pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
-    let available = entry.enumerate_extensions()?;
+    let available = entry
+        .enumerate_extensions()
+        .context("enumerate OpenXR extensions; check the active headset runtime")?;
     ensure!(
         available.khr_vulkan_enable2,
         "OpenXR runtime lacks XR_KHR_vulkan_enable2"
     );
     let mut extensions = xr::ExtensionSet::default();
     extensions.khr_vulkan_enable2 = true;
+    extensions.bd_controller_interaction = available.bd_controller_interaction;
     #[cfg(target_os = "android")]
     {
         ensure!(
@@ -43,8 +46,6 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
         );
         extensions.khr_android_create_instance = true;
     }
-    #[cfg(not(target_os = "android"))]
-    let _ = &mut extensions;
     let instance = entry.create_instance(
         &xr::ApplicationInfo {
             application_name: "Horizon XR Probe",
@@ -82,7 +83,7 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
         unsafe { instance.create_session::<xr::Vulkan>(system, &graphics.binding()) }?;
     let local =
         session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
-    let controls = Controls::new(&instance, &session)?;
+    let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
     let format = select_format(&session.enumerate_swapchain_formats()?)?;
     let pass = Pass::new(&graphics, format)?;
     let [left, right] = [
@@ -339,7 +340,11 @@ struct Controls {
 }
 
 impl Controls {
-    fn new(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Result<Self> {
+    fn new(
+        instance: &xr::Instance,
+        session: &xr::Session<xr::Vulkan>,
+        pico_controller: bool,
+    ) -> Result<Self> {
         let set = instance.create_action_set("probe", "Horizon XR probe", 0)?;
         let names = ["/user/hand/left", "/user/hand/right"];
         let users = [
@@ -362,6 +367,9 @@ impl Controls {
                 "/input/trigger/value",
             ),
         ] {
+            if profile.starts_with("/interaction_profiles/bytedance/") && !pico_controller {
+                continue;
+            }
             let paths = names
                 .iter()
                 .map(|name| -> Result<_> {
