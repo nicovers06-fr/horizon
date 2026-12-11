@@ -38,7 +38,14 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal --target aarch64-linux-android,aarch64-unknown-linux-gnu
           rustup default 1.95.0
       - name: Install NDK and build tools
-        run: sdkmanager 'ndk;27.3.13750724' 'build-tools;35.0.0' 'platforms;android-35'
+        run: |
+          sdkmanager="${ANDROID_HOME:?Android SDK root is missing}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "Missing Android SDK manager: $sdkmanager" >&2
+            exit 1
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724' 'build-tools;35.0.0' 'platforms;android-35'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - name: Build and verify debug APK
         run: packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
       - name: Install Zig cross-linker
