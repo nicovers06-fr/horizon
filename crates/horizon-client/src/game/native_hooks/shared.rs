@@ -2444,8 +2444,8 @@ impl Game<'_> {
     /// thread and a LAN host; a dedicated server's is in its own folder,
     /// beside `server.properties`. Made when missing. Mods reach their own
     /// files in it through `Host::config_files`.
-    pub(super) fn native_config_dir() -> std::io::Result<PathBuf> {
-        config_dir(&Self::game_dir())
+    pub(super) fn native_config_dir(&self) -> std::io::Result<PathBuf> {
+        config_dir(&self.instance_data_dir())
     }
     /// Shows these recipes in the panel instead of its items, as many as
     /// fit a page, under `title` and a back button, with a row of `tabs`

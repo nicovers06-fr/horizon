@@ -11476,17 +11476,22 @@ impl<'a> Game<'a> {
         );
         streaming.paused = true;
         let level = Level::default();
+        let embedded = options.solo_paths.as_deref();
+        let data_dir = match embedded {
+            Some(paths) => paths.private_root().to_owned(),
+            None => std::env::current_dir()?,
+        };
+        let resource_cache =
+            embedded.map_or_else(packs::cache_dir, |paths| paths.cache().to_owned());
         let save = Arc::new(SaveDir::new(
-            std::env::current_dir()?
-                .join("saves")
-                .join(".horizon-title"),
+            data_dir.join("saves").join(".horizon-title"),
             horizon_client::save::LevelShape::OVERWORLD,
         ));
         let prepared = prepared.map(Ok).unwrap_or_else(|| {
             GameCpuResources::load(
                 &horizon_assets::resource_source::ResourceRoot::new(
                     root.clone(),
-                    packs::cache_dir(),
+                    resource_cache,
                     pack.source.clone(),
                 ),
                 None,
@@ -12030,9 +12035,7 @@ impl<'a> Game<'a> {
             social: Default::default(),
             debug_keys: Default::default(),
             debug_charts: Default::default(),
-            debug_entries: horizon_client::debug_entries::DebugEntries::load(
-                &std::env::current_dir().unwrap_or_default(),
-            ),
+            debug_entries: horizon_client::debug_entries::DebugEntries::load(&data_dir),
             debug_options: None,
             memory_meter: Default::default(),
             debug_paint: Default::default(),

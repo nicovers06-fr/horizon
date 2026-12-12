@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(super) resources: PathBuf,
+    pub(super) solo_paths: Option<Arc<crate::solo_paths::SoloPaths>>,
     pub(super) distance: i32,
     pub(super) distance_override: Option<i32>,
     pub(super) seed: i64,
@@ -192,6 +193,7 @@ impl Options {
             .ok_or("missing executable directory")?
             .join("resources");
         let mut o = Self {
+            solo_paths: None,
             resources: if sibling.join("horizon-resources.json").exists() {
                 sibling
             } else {

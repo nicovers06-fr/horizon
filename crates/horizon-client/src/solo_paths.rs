@@ -5,7 +5,33 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Component, Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+pub(crate) struct SessionLease(Arc<AtomicBool>);
+
+impl SessionLease {
+    pub(crate) fn acquire(active: &Arc<AtomicBool>) -> io::Result<Self> {
+        active
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "a solo session is already running",
+                )
+            })?;
+        Ok(Self(active.clone()))
+    }
+}
+
+impl Drop for SessionLease {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 const MANIFEST: &str = "horizon-resources.json";
 const MANIFEST_LIMIT: u64 = 128 * 1024;
@@ -14,6 +40,7 @@ const MANIFEST_LIMIT: u64 = 128 * 1024;
 /// The caller provides a private, already staged save; this does not import it.
 #[derive(Debug)]
 pub struct SoloPaths {
+    private_root: PathBuf,
     resources: PathBuf,
     world: PathBuf,
     cache: PathBuf,
@@ -85,10 +112,15 @@ impl SoloPaths {
             return Err(invalid("prepared resources do not match this game version"));
         }
         Ok(Self {
+            private_root: root,
             resources,
             world,
             cache,
         })
+    }
+
+    pub(crate) fn private_root(&self) -> &Path {
+        &self.private_root
     }
 
     pub fn resources(&self) -> &Path {
@@ -129,6 +161,7 @@ mod tests {
         .unwrap();
         let paths = SoloPaths::existing(&resources, &private, "copy").unwrap();
         assert_eq!(paths.world(), world.canonicalize().unwrap());
+        assert_eq!(paths.private_root(), private.canonicalize().unwrap());
         assert_eq!(paths.resources(), resources.canonicalize().unwrap());
         assert!(!paths.cache().exists());
         assert!(SoloPaths::existing(&resources, &private, "../copy").is_err());
@@ -144,5 +177,19 @@ mod tests {
             fs::read(world.join("level.dat")).unwrap(),
             b"preflight only"
         );
+    }
+
+    #[test]
+    fn only_one_session_may_hold_the_slot_and_it_can_reopen_after_stop() {
+        let active = Arc::new(AtomicBool::new(false));
+        let running = SessionLease::acquire(&active).unwrap();
+        let competing = active.clone();
+        assert!(
+            std::thread::spawn(move || SessionLease::acquire(&competing).is_err())
+                .join()
+                .unwrap()
+        );
+        drop(running);
+        assert!(SessionLease::acquire(&active).is_ok());
     }
 }

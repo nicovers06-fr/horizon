@@ -1674,14 +1674,28 @@ impl Game<'_> {
             .get()
             .cloned()
             .unwrap_or_else(|| self.vanilla_root());
-        let jars = horizon_client::logging::game_home().join("jars");
-        Ok(Some(content_overlay(&base, &self.mods, &jars)?.root))
+        let overlay = if let Some(paths) = self.options.solo_paths.as_ref() {
+            content_overlay_at(
+                &base,
+                &self.mods,
+                &paths.cache().join("jars"),
+                paths.cache(),
+            )?
+        } else {
+            let jars = horizon_client::logging::game_home().join("jars");
+            content_overlay(&base, &self.mods, &jars)?
+        };
+        Ok(Some(overlay.root))
     }
 
     /// Lists the installed mods on the Mods page. Content mods load with the resources
     /// (`content_root`); native ones are built into the game (`native_hooks.rs`). Unsupported
     /// files get the same unreadable-file row as any other invalid package.
     pub(super) fn start_mods(&mut self) {
+        // Embedded vanilla sessions do not discover or load installed packages.
+        if self.options.solo_paths.is_some() {
+            return;
+        }
         let dir = Self::game_dir().join(mod_list::DIR);
         let mut paths = horizon_mod_package::find(&dir);
         paths.retain(|p| !self.mods.dev.contains(p));

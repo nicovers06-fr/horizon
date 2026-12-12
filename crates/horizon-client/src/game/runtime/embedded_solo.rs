@@ -1,0 +1,204 @@
+// game-module-visibility: pub
+//! Window-free bootstrap for an app that will join the actual solo server.
+//! The caller owns its UI, staged save, local connection, and application lifecycle.
+use super::{Options, PackResources, Progress, Resources, Settings};
+use crate::solo_paths::{SessionLease, SoloPaths};
+use horizon_client::{Result, net::Session};
+use horizon_mod_package::selection::{Argument, LaunchArguments, ModSelectionContext};
+use horizon_protocol::connection::Pipe;
+use horizon_protocol::{packets::configuration::ClientInformation, text::Language};
+use horizon_world::{item_defaults::ItemData, registry::BlockRegistry};
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::AtomicBool,
+        mpsc::{Receiver, TryRecvError},
+    },
+    time::Instant,
+};
+
+/// Registries belong to the game process. Initialize once on a background
+/// thread, then reuse the loaded engine for subsequent opens of the same copy.
+pub struct SoloEngine {
+    options: Options,
+    resources: Arc<Resources>,
+    pack: PackResources,
+    settings: Settings,
+    active: Arc<AtomicBool>,
+    language: Arc<Language>,
+}
+
+/// A local-only server session. Dropping it requests stop and joins the
+/// server thread, so the caller should close it off the render/UI thread.
+pub struct SoloSession {
+    server: super::integrated::Integrated,
+    ready: Receiver<std::result::Result<(Pipe, String), String>>,
+    received: bool,
+    player: String,
+    items: Arc<ItemData>,
+    language: Arc<Language>,
+    info: ClientInformation,
+    // Dropped after the server has joined, even on startup failure.
+    _lease: SessionLease,
+}
+
+impl SoloEngine {
+    /// This is a standalone host entry point, not for use alongside a running
+    /// desktop client. No launcher, session file, network listener or cwd change.
+    /// Input must be a staged private copy owned exclusively by the app.
+    #[doc(hidden)]
+    pub fn initialize(
+        paths: SoloPaths,
+        install_platform: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
+        if let Some(error) = super::missing_resources(paths.resources(), None) {
+            return Err(error.into());
+        }
+        let mut options = Options::from_launch(LaunchArguments {
+            context: ModSelectionContext {
+                game_dir: paths.private_root().to_owned(),
+                home: paths.private_root().to_owned(),
+                dev_mods: Vec::new(),
+            },
+            rest: vec![Argument::Switch("--headless".to_owned())],
+        })?
+        .ok_or("could not initialize embedded solo options")?;
+        options.resources = paths.resources().to_owned();
+        options.execution_role = super::execution_role::ExecutionRole::IntegratedServer;
+        options.game_dir = None;
+        options.session_file = None;
+        options.player_name = None;
+        options.spikes = None;
+        options.developer_single_player = true;
+        options.solo_paths = Some(Arc::new(paths));
+        let paths = options.solo_paths.as_deref().unwrap();
+
+        // Registration is irreversible, even if a later resource table fails.
+        static INITIALIZED: OnceLock<()> = OnceLock::new();
+        INITIALIZED
+            .set(())
+            .map_err(|_| "embedded solo initialization has already been attempted")?;
+
+        horizon_client::logging::set_game_home(paths.private_root().to_owned());
+        horizon_client::logging::set_player_dir(paths.private_root().to_owned());
+        let started = Instant::now();
+        install_platform()?;
+        horizon_client::pack_formats::install();
+        crate::entry::install_engine_data_hooks();
+        super::native_hooks::install_block_contact_hooks();
+        horizon_world::datafix::set_resources(paths.resources());
+        super::register_game_data(&options, paths.resources(), |_| Ok(()))?;
+        let root = super::mods::content_root_at(
+            paths.resources(),
+            &options.mods,
+            &paths.cache().join("jars"),
+            paths.cache(),
+        )?;
+        let settings = Settings::default();
+        let loaded = super::load_resources(
+            root,
+            Vec::new(),
+            None,
+            paths.resources(),
+            &settings,
+            started,
+            false,
+            options.execution_role,
+            &Progress::new(),
+            &mut |_, _| {},
+        )?;
+        let language = Arc::new(horizon_client::net::load_language(&loaded.root));
+        Ok(Self {
+            options,
+            resources: loaded.resources,
+            pack: loaded.pack,
+            settings,
+            active: Arc::new(AtomicBool::new(false)),
+            language,
+        })
+    }
+
+    /// The canonical block states behind the local server's chunk packets.
+    pub fn block_registry(&self) -> &'static BlockRegistry {
+        self.pack.assets.registry
+    }
+
+    /// Start the same integrated worker the desktop window uses. No world is
+    /// generated in place of a missing copy. Use the same offline name when
+    /// reopening so that the server restores the same player's state.
+    pub fn open(&self, player: &str) -> Result<SoloSession> {
+        if player.is_empty()
+            || player.len() > 16
+            || !player
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return Err("invalid offline solo player name".into());
+        }
+        let prepared = self.options.solo_paths.as_ref().unwrap();
+        let folder = prepared
+            .world()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("invalid embedded save name")?;
+        let checked = SoloPaths::existing(prepared.resources(), prepared.private_root(), folder)?;
+        if checked.world() != prepared.world() || checked.cache() != prepared.cache() {
+            return Err("embedded save or storage path changed".into());
+        }
+        let lease = SessionLease::acquire(&self.active)?;
+        let (server, ready) = super::integrated::spawn_embedded(
+            self.resources.clone(),
+            self.pack.clone(),
+            self.options.clone(),
+            self.settings.clone(),
+            player.to_owned(),
+        )?;
+        Ok(SoloSession {
+            server,
+            ready,
+            received: false,
+            player: player.to_owned(),
+            items: self.resources.core.item_data.clone(),
+            language: self.language.clone(),
+            info: self.settings.client_information(
+                self.settings.render_distance.clamp(2, i32::from(i8::MAX)) as i8,
+            ),
+            _lease: lease,
+        })
+    }
+}
+
+impl SoloSession {
+    /// None means still loading (or already handed off). Start the same
+    /// in-memory login/configuration path as the desktop client once ready.
+    /// The host must wait for Joined and apply Play packets before drawing
+    /// a world or enabling input; this result alone means neither.
+    pub fn poll_ready(&mut self) -> Result<Option<(Session, String)>> {
+        if self.received {
+            return Ok(None);
+        }
+        match self.ready.try_recv() {
+            Ok(ready) => {
+                self.received = true;
+                let (pipe, world) = ready?;
+                let session = Session::connect_local(
+                    pipe,
+                    &self.player,
+                    None,
+                    self.info.clone(),
+                    self.language.clone(),
+                    self.items.clone(),
+                );
+                Ok(Some((session, world)))
+            }
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => {
+                Err("solo server stopped before opening its world".into())
+            }
+        }
+    }
+
+    pub fn stop(self) -> Result<()> {
+        self.server.stop()
+    }
+}

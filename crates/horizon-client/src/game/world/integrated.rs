@@ -1000,7 +1000,11 @@ impl Game<'_> {
         let owner = launch.owner;
         let published = flags.clone();
         let local_players = flags.clone();
-        let online = horizon_client::lan::OnlineMode::lan();
+        let online = if self.options.solo_paths.is_none() {
+            horizon_client::lan::OnlineMode::lan()
+        } else {
+            None
+        };
         // Services.profileKeySignatureValidator: the integrated server checks its players'
         // chat keys against the services' keys, so signed chat stays signed when the world
         // is opened to the LAN. IntegratedServer keeps MinecraftServer.enforceSecureProfile's
@@ -1560,6 +1564,39 @@ fn spawn_integrated(
         rule_registry,
     };
     Ok((handle, ready))
+}
+
+/// Same worker as the desktop window, for an existing app-private save.
+pub(super) fn spawn_embedded(
+    res: Arc<Resources>,
+    pack: PackResources,
+    options: Options,
+    settings: Settings,
+    player: String,
+) -> Result<(Integrated, Receiver<Ready>)> {
+    let paths = options
+        .solo_paths
+        .as_ref()
+        .ok_or("missing embedded solo paths")?;
+    let world = paths.world().to_owned();
+    let folder = world
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid embedded save name")?
+        .to_owned();
+    let launch = Launch {
+        world,
+        folder,
+        rule_registry: Arc::new(crate::game::api_values::game_rule_registry()),
+        name: None,
+        seed: None,
+        creative: false,
+        create: None,
+        owner: offline_uuid(&player),
+        player,
+        owner_profile: None,
+    };
+    spawn_integrated(res, pack, options, settings, launch, false, false)
 }
 
 /// The server thread: a game of its own over the shared resources.

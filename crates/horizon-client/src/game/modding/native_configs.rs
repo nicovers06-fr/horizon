@@ -196,7 +196,7 @@ impl Game<'_> {
         let _config = phase
             .config()
             .expect("config load on its owning game thread");
-        let config_dir = match Self::native_config_dir() {
+        let config_dir = match self.native_config_dir() {
             Ok(dir) => dir,
             Err(e) => {
                 log::warn!("Horizon: mod configs: {e}");

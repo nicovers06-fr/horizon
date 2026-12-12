@@ -155,6 +155,12 @@ impl WorldRequest {
             rule_registry,
             owner,
         } = self;
+        let embedded_existing = options.solo_paths.is_some();
+        if embedded_existing && !std::fs::symlink_metadata(save_root.join("level.dat"))?.is_file() {
+            return Err(
+                "embedded solo requires an existing plain level.dat on its private copy".into(),
+            );
+        }
         let name = name.as_deref();
         horizon_client::biome::Biomes::forget_missing_warnings();
         let create = create.map(|mut create| {
@@ -200,6 +206,9 @@ impl WorldRequest {
         // RandomSequences: the world's data/minecraft/random_sequences.dat.
         let rand_sequences = super::trading::read_random_sequences(&save_root);
         let existing = Level::read_with_registry(&save_root, rule_registry.clone());
+        if embedded_existing && existing.is_none() {
+            return Err("could not read the embedded solo save; no new world was created".into());
+        }
         let created = existing.is_none();
         let level = existing.unwrap_or_else(|| Level {
             name: name.unwrap_or(&folder).to_owned(),

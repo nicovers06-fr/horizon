@@ -65,3 +65,13 @@ pub fn main() {
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
+
+pub use horizon_client::game::embedded_solo::{SoloEngine, SoloSession};
+pub use horizon_client::solo_paths::SoloPaths;
+
+/// Prepare a standalone offline solo engine on the caller's worker thread.
+/// The host stages its own private copy and prepared resources first; this
+/// neither launches the desktop UI nor loads installed mods.
+pub fn prepare_embedded_solo(paths: SoloPaths) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize(paths, horizon_mod_host::install_embedded_solo_platform)
+}
