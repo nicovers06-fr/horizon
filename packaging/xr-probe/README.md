@@ -500,3 +500,9 @@ In the built-in scene, push the left stick directly right from spawn,
 walk through both stone arches and continue onto the new grass. Turn back
 or use the home button to reset. No ZIP is needed. Imported maps remain
 finite and are never extrapolated; the saved arena is unchanged.
+
+### 0.15.1: Edit buttons at the bottom
+
+On Android phones, + (place) and − (break) now sit together at the
+bottom-right, with room below their touch targets. Mountain, home and
+floating joysticks are unchanged. Physical VR bindings are unchanged.

@@ -23,19 +23,15 @@ impl Layout {
         let size = Vec2::new(w as f32, h as f32);
         let unit = size.min_element();
         let scale = (dpi.max(1) as f32 / 160.).min(unit / 160.);
-        let y = size.y - unit * 0.21;
+        // Keep the full circle and its enlarged hit target above the bottom
+        // edge, leaving space for the system gesture area.
+        let edit_y = size.y - unit * 0.115;
         let right = size.x - unit * 0.25;
         Self {
             size,
             buttons: [
-                (
-                    Action::Place,
-                    Vec2::new(right - unit * 0.16, y - unit * 0.25),
-                ),
-                (
-                    Action::Break,
-                    Vec2::new(right + unit * 0.04, y - unit * 0.25),
-                ),
+                (Action::Place, Vec2::new(right - unit * 0.16, edit_y)),
+                (Action::Break, Vec2::new(right + unit * 0.04, edit_y)),
                 (Action::Terrain, Vec2::new(right, unit * 0.13)),
                 (Action::Recenter, Vec2::new(unit * 0.25, unit * 0.13)),
             ],
@@ -187,7 +183,7 @@ mod tests {
         let l = Layout::new(2316, 904, 160);
         let mut c = Controls::default();
         let left = Vec2::new(200., 750.);
-        let right = Vec2::new(2000., 750.);
+        let right = Vec2::new(2000., 620.);
         c.down(&l, 11, left);
         c.down(&l, 4, right);
         c.motion(&l, 11, left - Vec2::Y * l.travel);
@@ -216,6 +212,29 @@ mod tests {
         )
         .validate(&shader)
         .unwrap();
+    }
+
+    #[test]
+    fn edit_buttons_sit_below_the_play_area_and_stay_inside_the_screen() {
+        for (w, h) in [(2400, 1080), (2316, 904), (1920, 1440)] {
+            let layout = Layout::new(w, h, 320);
+            let [
+                (Action::Place, plus),
+                (Action::Break, minus),
+                (_, terrain),
+                (_, home),
+            ] = layout.buttons
+            else {
+                panic!("button order changed")
+            };
+            let hit = layout.button_radius() * 1.15;
+            assert_eq!(plus.y, minus.y);
+            assert!(plus.y - hit >= layout.size.y * 0.79);
+            assert!(minus.y + hit < layout.size.y);
+            assert!(plus.x < minus.x && plus.distance(minus) > 2. * hit);
+            assert!(minus.x + hit < layout.size.x && plus.x > layout.size.x * 0.5);
+            assert!(terrain.y < layout.size.y * 0.2 && home.y < layout.size.y * 0.2);
+        }
     }
 
     #[test]
