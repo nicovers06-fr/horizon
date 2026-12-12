@@ -119,7 +119,9 @@ pub(crate) fn run(
                         renderer = None; // Drop the surface before Android clears the window.
                         has_window = false;
                     }
-                    MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. } => {
+                    MainEvent::WindowResized { .. }
+                    | MainEvent::ContentRectChanged { .. }
+                    | MainEvent::ConfigChanged { .. } => {
                         controls.clear();
                         player.pause();
                     }
@@ -151,7 +153,7 @@ pub(crate) fn run(
         let layout = renderer
             .as_ref()
             .and_then(|r| dimensions(&r.window))
-            .map(|(w, h)| Layout::new(w, h));
+            .map(|(w, h)| Layout::new(w, h, app.config().density().unwrap_or(160)));
         let active = focused && resumed && layout.is_some();
 
         if let Ok(mut events) = app.input_events_iter() {
@@ -207,22 +209,18 @@ pub(crate) fn run(
             dirty |= scene.reset_stream();
         }
         let look = controls.axes[1];
-        if look.length_squared() > 0.0324 {
-            yaw = (yaw - look.x * delta * 2.4).rem_euclid(std::f32::consts::TAU);
-            pitch = (pitch + look.y * delta * 1.8).clamp(-1.48, 1.48);
-        }
+        yaw = (yaw - look.x * delta * 1.85).rem_euclid(std::f32::consts::TAU);
+        pitch = (pitch + look.y * delta * 1.35).clamp(-1.43, 1.43);
         let heading = Vec3::new(-yaw.sin(), 0., -yaw.cos());
         let forward = heading * pitch.cos() + Vec3::Y * pitch.sin();
         if reset {
             player.align(Vec3::ZERO, Vec3::NEG_Z);
         }
-        player.tick(
+        player.tick_touch(
             &scene,
-            Vec3::ZERO,
             heading,
-            [controls.axes[0], Vec2::ZERO],
+            controls.axes[0],
             now.duration_since(start).as_nanos().min(i64::MAX as u128) as i64,
-            false,
         );
         let eye = player.transform().transform_point3(Vec3::ZERO);
         dirty |= scene.update_stream(eye);
@@ -476,13 +474,12 @@ impl Hud {
             size: layout.size,
             verts: Vec::with_capacity(2048),
         };
-        for (i, center) in layout.sticks.into_iter().enumerate() {
-            mesh.circle(center, r, [0.01, 0.015, 0.027, 0.42]);
-            mesh.ring(center, r, r * 0.026, [1., 1., 1., 0.55]);
-            let axis = controls.axes[i];
-            let knob = center + Vec2::new(axis.x, -axis.y) * r * 0.68;
-            mesh.circle(knob, r * 0.32, [0.02, 0.06, 0.1, 0.71]);
-            mesh.ring(knob, r * 0.32, r * 0.023, WHITE);
+        for (center, offset) in controls.visible_sticks() {
+            mesh.circle(center, r, [0.09, 0.15, 0.12, 0.40]);
+            mesh.ring(center, r, r / 30., [0.96, 0.93, 0.86, 0.60]);
+            let knob = center + offset;
+            mesh.circle(knob, layout.thumb, [0.90, 0.78, 0.54, 0.75]);
+            mesh.ring(knob, layout.thumb, r / 60., [0.96, 0.93, 0.86, 0.87]);
         }
         let br = layout.button_radius();
         for (action, at) in layout.buttons {
@@ -531,10 +528,10 @@ impl Hud {
         let center = layout.size * 0.5;
         let col = if target { [0.30, 1., 0.57, 1.] } else { WHITE };
         for direction in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
-            let from = center + direction * r * 0.035;
-            let to = center + direction * r * 0.09;
-            mesh.line(from, to, r * 0.020, PANEL);
-            mesh.line(from, to, r * 0.010, col);
+            let from = center + direction * br * 0.081;
+            let to = center + direction * br * 0.21;
+            mesh.line(from, to, br * 0.046, PANEL);
+            mesh.line(from, to, br * 0.023, col);
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));
         mesh.verts.len() as u32

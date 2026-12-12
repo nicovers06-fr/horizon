@@ -499,9 +499,7 @@ impl Player {
         if !self.initialized || recenter {
             self.align(eye, forward);
         }
-        let dt = self.last_time.replace(time).map_or(0., |prev| {
-            time.saturating_sub(prev).clamp(0, 40_000_000) as f32 * 1.0e-9
-        });
+        let dt = self.frame_delta(time);
         let turn = axes[1].x;
         if turn.abs() < 0.25 {
             self.snap = false;
@@ -512,10 +510,30 @@ impl Player {
             self.offset = pivot - Quat::from_rotation_y(self.yaw) * eye;
             self.snap = true;
         }
-        let direction = horizontal(self.transform().transform_vector3(forward));
         let input = axes[0];
         let strength = ((input.length().clamp(0., 1.) - 0.20) / 0.80).max(0.);
         let input = input.try_normalize().unwrap_or(Vec2::ZERO) * strength;
+        self.walk(arena, eye, forward, input, dt);
+    }
+
+    #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
+    pub(crate) fn tick_touch(&mut self, arena: &Arena, heading: Vec3, input: Vec2, time: i64) {
+        if !self.initialized {
+            self.align(Vec3::ZERO, Vec3::NEG_Z);
+        }
+        let dt = self.frame_delta(time);
+        // The touch joystick has already applied its movement threshold.
+        self.walk(arena, Vec3::ZERO, heading, input, dt);
+    }
+
+    fn frame_delta(&mut self, time: i64) -> f32 {
+        self.last_time.replace(time).map_or(0., |prev| {
+            time.saturating_sub(prev).clamp(0, 40_000_000) as f32 * 1.0e-9
+        })
+    }
+
+    fn walk(&mut self, arena: &Arena, eye: Vec3, forward: Vec3, input: Vec2, dt: f32) {
+        let direction = horizontal(self.transform().transform_vector3(forward));
         let delta = (direction.cross(Vec3::Y) * input.x + direction * input.y) * SPEED * dt;
         let mut position = self.transform().transform_point3(eye);
         for d in [Vec3::X * delta.x, Vec3::Z * delta.z] {
@@ -745,6 +763,28 @@ mod tests {
                 .hit(launch + Vec3::Y * (0.50 * BLOCK), Vec3::NEG_X)
                 .is_none()
         );
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn small_touch_input_moves_without_changing_the_vr_deadzone() {
+        let scene = Arena::default();
+        let mut touch = Player::default();
+        let mut vr = Player::default();
+        let input = Vec2::Y * 0.1;
+        for i in 0..10 {
+            touch.tick_touch(&scene, Vec3::NEG_Z, input, i * 30_000_000);
+            vr.tick(
+                &scene,
+                Vec3::ZERO,
+                Vec3::NEG_Z,
+                [input, Vec2::ZERO],
+                i * 30_000_000,
+                false,
+            );
+        }
+        assert!(touch.transform().transform_point3(Vec3::ZERO).z < -0.035);
+        assert_eq!(vr.transform().transform_point3(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]

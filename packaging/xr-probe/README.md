@@ -478,3 +478,12 @@ Android also accepts a shared content URI provided via ClipData. An import
 now reports whether the read-only map opened or the app returned to the
 arena. Android still enforces read permissions, and archive validation is
 unchanged. Old deliberately narrow imports remain narrow.
+
+### 0.14.2: Floating phone joysticks
+
+On Android phones, a drag can start anywhere in either half of the play
+area. The stick appears at the first contact only once you drag past the
+touch threshold, and disappears when you release. Start on the left to
+walk or strafe, and on the right to look. Both work together, and a finger
+keeps its role even if it crosses the middle. The + and − buttons retain
+place and break, and physical VR controllers are unchanged.
