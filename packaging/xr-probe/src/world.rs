@@ -13,7 +13,10 @@ pub(crate) const X: std::ops::RangeInclusive<i32> = -6..=6;
 pub(crate) const Z: std::ops::RangeInclusive<i32> = -13..=3;
 pub(crate) const Y: std::ops::RangeInclusive<i32> = -1..=4;
 #[cfg(feature = "horizon-mesh-probe")]
-use crate::demo_save::{Edits, MAX_EDITS, Store};
+use crate::{
+    build_palette::Block,
+    demo_save::{Edits, MAX_EDITS, Store},
+};
 #[cfg(feature = "horizon-mesh-probe")]
 use anyhow::Context;
 
@@ -41,6 +44,8 @@ pub(crate) struct Arena {
     demo_save: Option<Store>,
     #[cfg(feature = "horizon-mesh-probe")]
     demo_save_fault: bool,
+    #[cfg(feature = "horizon-mesh-probe")]
+    build_block: Block,
 }
 
 /// Keep the launch scene, including its writer and pending saves, resident.
@@ -132,6 +137,8 @@ impl Default for Arena {
             demo_save: None,
             #[cfg(feature = "horizon-mesh-probe")]
             demo_save_fault: false,
+            #[cfg(feature = "horizon-mesh-probe")]
+            build_block: Block::default(),
         }
     }
 }
@@ -465,6 +472,11 @@ impl Arena {
         None
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn select_build_block(&mut self, block: Block) {
+        self.build_block = block;
+    }
+
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         #[cfg(feature = "horizon-mesh-probe")]
         if self.is_preview() {
@@ -484,7 +496,11 @@ impl Arena {
             // Never place a block through the player. Apply and roll back
             // against the same collision predicate; only queue accepted edits.
             let previous = self.voxel(p);
-            self.set(p, Some(3));
+            #[cfg(feature = "horizon-mesh-probe")]
+            let material = self.build_block.material();
+            #[cfg(not(feature = "horizon-mesh-probe"))]
+            let material = 3;
+            self.set(p, Some(material));
             if !self.clear(head) {
                 self.set(p, previous);
                 return false;
@@ -545,7 +561,7 @@ impl Arena {
         {
             return false;
         }
-        let after = place.then_some(3);
+        let after = place.then_some(self.build_block.material());
         let base = stream.get(target);
         if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
             return false;
@@ -886,6 +902,7 @@ mod tests {
                 false,
                 head
             ));
+            scene.select_build_block(Block::Grass);
             assert!(scene.edit(
                 Hit {
                     cell: [placed[0], -1, placed[2]],
@@ -902,7 +919,7 @@ mod tests {
         let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
         sample.update(Some(false), &mut scene);
         assert!(sample.update(Some(true), &mut scene));
-        assert_eq!(scene.voxel(placed), Some(3));
+        assert_eq!(scene.voxel(placed), Some(0));
         assert_eq!(scene.voxel(removed), None);
         assert_eq!(scene.mesh(), mesh);
         assert_eq!(std::fs::read(sentinel).unwrap(), b"unchanged arena fixture");

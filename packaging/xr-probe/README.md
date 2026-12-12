@@ -533,3 +533,12 @@ next to (not within) the arena's Anvil region directory. Accepted edits are
 committed atomically before appearing. A corrupt or locked snapshot is not
 replaced: the demo opens read-only (Android phone toast, XR orange marker).
 Arena saves and read-only imported ZIPs are unaffected. Saves stay on-device.
+
+### 0.18.0: Choose the block to place
+
+Tap one of the three slots (stone, dirt, grass) at bottom left on Android,
+then aim and use + as before. In VR, A on the right controller cycles the
+same three blocks; the right hand marker shows the selected color. B and the
+triggers retain their original roles. Both the arena and generated demo
+support the same materials; imported maps remain read-only. Old stone and
+air edits are loaded without moving them. The generator is unchanged.

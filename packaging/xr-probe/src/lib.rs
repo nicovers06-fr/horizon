@@ -5,6 +5,8 @@ mod android_flat;
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
 mod android_preview;
 #[cfg(feature = "horizon-mesh-probe")]
+mod build_palette;
+#[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sample;
 #[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sides;
@@ -208,6 +210,8 @@ pub fn run(
         }
     };
     #[cfg(feature = "horizon-mesh-probe")]
+    let mut palette = build_palette::Palette::default();
+    #[cfg(feature = "horizon-mesh-probe")]
     let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
         Err(error) => {
@@ -256,6 +260,8 @@ pub fn run(
                     #[cfg(feature = "horizon-world-probe")]
                     if !focused {
                         player.pause();
+                        #[cfg(feature = "horizon-mesh-probe")]
+                        palette.cycle(None);
                         #[cfg(feature = "horizon-mesh-probe")]
                         if let Some(sample) = &mut sample {
                             sample.update(None, &mut arena);
@@ -323,6 +329,8 @@ pub fn run(
                 #[cfg(feature = "horizon-world-probe")]
                 player.pause();
                 #[cfg(feature = "horizon-mesh-probe")]
+                palette.cycle(None);
+                #[cfg(feature = "horizon-mesh-probe")]
                 if let Some(sample) = &mut sample {
                     sample.update(None, &mut arena);
                 }
@@ -362,6 +370,12 @@ pub fn run(
                 }
                 last_pressed = pressed;
             }
+            #[cfg(feature = "horizon-mesh-probe")]
+            palette.cycle(if focused {
+                hands[1].palette_button
+            } else {
+                None
+            });
             #[cfg(feature = "horizon-world-probe")]
             let (tracking, highlight) = {
                 let left = math::pose(eyes_now[0].pose);
@@ -412,6 +426,8 @@ pub fn run(
                 };
                 // Both hands use the same visible right-hand aim. In a one-controller
                 // profile the available aim is used instead.
+                #[cfg(feature = "horizon-mesh-probe")]
+                arena.select_build_block(palette.selected());
                 let [place, remove] = player.edit_edges([hands[0].pressed, hands[1].pressed]);
                 if focused
                     && place != remove
@@ -449,6 +465,12 @@ pub fn run(
                             (_, true) => [1., 1., 0.4, 1.],
                             (0, false) => [1., 0.25, 0.5, 1.],
                             _ => [0.25, 0.65, 1., 1.],
+                        };
+                        #[cfg(feature = "horizon-mesh-probe")]
+                        let color = if i == 1 && hand.palette_button.is_some() && !hand.pressed {
+                            palette.selected().color()
+                        } else {
+                            color
                         };
                         let model = math::pose(p) * Mat4::from_scale(Vec3::splat(0.10));
                         #[cfg(feature = "horizon-world-probe")]
@@ -651,6 +673,8 @@ struct Hand {
     pressed: bool,
     #[cfg(feature = "horizon-mesh-probe")]
     preview_button: Option<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    palette_button: Option<bool>,
     #[cfg(feature = "horizon-world-probe")]
     axis: glam::Vec2,
     #[cfg(feature = "horizon-world-probe")]
@@ -663,6 +687,8 @@ struct Controls {
     select: xr::Action<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     preview_button: xr::Action<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    palette_button: xr::Action<bool>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
     #[cfg(feature = "horizon-world-probe")]
@@ -690,6 +716,9 @@ impl Controls {
         #[cfg(feature = "horizon-mesh-probe")]
         let preview_button =
             set.create_action::<bool>("preview", "Toggle sample terrain", &users[1..])?;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let palette_button =
+            set.create_action::<bool>("build_palette", "Cycle building block", &users[1..])?;
         #[cfg(feature = "horizon-world-probe")]
         let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
         #[cfg(feature = "horizon-world-probe")]
@@ -753,6 +782,15 @@ impl Controls {
                 if !profile.starts_with("/interaction_profiles/khr/") {
                     let b = instance.string_to_path("/user/hand/right/input/b/click")?;
                     bindings.push(xr::Binding::new(&preview_button, b));
+                    let a = instance.string_to_path("/user/hand/right/input/a/click")?;
+                    bindings.push(xr::Binding::new(&palette_button, a));
+                    match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
+                        Ok(()) => continue,
+                        Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                            bindings.pop();
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
                     match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
                         Ok(()) => continue,
                         // Preserve the established controls on runtimes that omit B.
@@ -788,6 +826,8 @@ impl Controls {
             select,
             #[cfg(feature = "horizon-mesh-probe")]
             preview_button,
+            #[cfg(feature = "horizon-mesh-probe")]
+            palette_button,
             users,
             spaces,
             #[cfg(feature = "horizon-world-probe")]
@@ -854,6 +894,8 @@ impl Controls {
         {
             let state = self.preview_button.state(session, self.users[1])?;
             hands[1].preview_button = state.is_active.then_some(state.current_state);
+            let state = self.palette_button.state(session, self.users[1])?;
+            hands[1].palette_button = state.is_active.then_some(state.current_state);
         }
         Ok(hands)
     }

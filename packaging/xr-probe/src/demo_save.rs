@@ -11,8 +11,10 @@ use rustix::fs::{FlockOperation, flock};
 
 pub(crate) type Edits = BTreeMap<[i32; 3], Option<u16>>;
 pub(crate) const MAX_EDITS: usize = 8192;
-const MAGIC: &[u8; 8] = b"HZDEMO01";
-const HEADER: usize = MAGIC.len() + 4;
+const V1: &[u8; 8] = b"HZDEMO01";
+const V2: &[u8; 8] = b"HZDEMO02";
+const HEADER: usize = V1.len() + 4;
+// Keep the original file path; the header identifies its encoding.
 const RECORD: usize = 13;
 const MAX_SIZE: usize = HEADER + MAX_EDITS * RECORD;
 const FILE: &str = "edits-v1.bin";
@@ -63,13 +65,19 @@ impl Store {
         }
         let mut file = File::create_new(&temp)?;
         let mut bytes = Vec::with_capacity(HEADER + edits.len() * RECORD);
-        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(V2);
         bytes.extend_from_slice(&(edits.len() as u32).to_le_bytes());
         for (position, material) in edits {
             for axis in position {
                 bytes.extend_from_slice(&axis.to_le_bytes());
             }
-            bytes.push(if material.is_some() { 1 } else { 0 });
+            bytes.push(match material {
+                None => 0,
+                Some(3) => 1,
+                Some(2) => 2,
+                Some(0) => 3,
+                _ => anyhow::bail!("unsupported generated demo edit material"),
+            });
         }
         file.write_all(&bytes)?;
         file.sync_all()?;
@@ -88,9 +96,11 @@ impl Store {
 
 fn decode(bytes: &[u8]) -> Result<Edits> {
     ensure!(
-        (HEADER..=MAX_SIZE).contains(&bytes.len()) && bytes.starts_with(MAGIC),
+        (HEADER..=MAX_SIZE).contains(&bytes.len())
+            && (bytes.starts_with(V1) || bytes.starts_with(V2)),
         "unknown or oversized generated demo save"
     );
+    let v2 = bytes.starts_with(V2);
     let count = u32::from_le_bytes(bytes[8..HEADER].try_into()?) as usize;
     ensure!(
         count <= MAX_EDITS && bytes.len() == HEADER + count * RECORD,
@@ -110,6 +120,8 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
         let value = match row[12] {
             0 => None,
             1 => Some(3),
+            2 if v2 => Some(2),
+            3 if v2 => Some(0),
             _ => anyhow::bail!("unknown generated demo edit material"),
         };
         ensure!(
@@ -118,4 +130,15 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
         );
     }
     Ok(edits)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_old_stone_and_air_without_reinterpreting_coordinates() {
+        let v1 = b"HZDEMO01\x02\0\0\0\xff\xff\xff\xff\0\0\0\0\x05\0\0\0\x01\x03\0\0\0\x01\0\0\0\xfe\xff\xff\xff\0";
+        let edits = super::decode(v1).unwrap();
+        assert_eq!(edits.get(&[-1, 0, 5]), Some(&Some(3)));
+        assert_eq!(edits.get(&[3, 1, -2]), Some(&None));
+    }
 }

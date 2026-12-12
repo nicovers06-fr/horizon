@@ -15,6 +15,7 @@ use jni::{
 };
 
 use crate::{
+    build_palette::{Block, Palette},
     flat_controls::{Action, Controls, Layout},
     flat_surface::android_surface_target,
     interop::WorldLines,
@@ -101,6 +102,7 @@ pub(crate) fn run(
     }
     let mut player = Player::default();
     let mut controls = Controls::default();
+    let mut palette = Palette::default();
     let mut renderer: Option<Renderer> = None;
     let mut has_window = false;
     let mut focused = false;
@@ -226,6 +228,11 @@ pub(crate) fn run(
         );
         let eye = player.transform().transform_point3(Vec3::ZERO);
         dirty |= scene.update_stream(eye);
+        if let Some(slot) = controls.take_slot() {
+            palette.select(slot);
+        }
+        let block = palette.selected();
+        scene.select_build_block(block);
         let old_save_fault = scene.demo_save_fault();
         let hit = scene.hit(eye, forward);
         if place != remove
@@ -248,6 +255,7 @@ pub(crate) fn run(
             (eye, forward),
             target,
             scene.is_preview(),
+            block,
         )? {
             renderer = None;
         }
@@ -324,6 +332,7 @@ impl Renderer {
         (eye, aim): (Vec3, Vec3),
         target: Option<Cube>,
         preview: bool,
+        block: Block,
     ) -> Result<bool> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
         if (w, h) != (self.config.width, self.config.height) {
@@ -352,9 +361,14 @@ impl Renderer {
         let line_count = self
             .lines
             .stage(&self.queue, vp, eye, [w, h], target.as_slice());
-        let count = self
-            .hud
-            .upload(&self.queue, layout, controls, target.is_some(), preview);
+        let count = self.hud.upload(
+            &self.queue,
+            layout,
+            controls,
+            target.is_some(),
+            preview,
+            block,
+        );
 
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -483,6 +497,7 @@ impl Hud {
         controls: &Controls,
         target: bool,
         preview: bool,
+        selected: Block,
     ) -> u32 {
         const WHITE: [f32; 4] = [1., 1., 1., 0.93];
         const PANEL: [f32; 4] = [0.015, 0.023, 0.04, 0.72];
@@ -540,6 +555,43 @@ impl Hud {
                     line(0.28, -0.12, 0.28, 0.39);
                     line(-0.28, 0.39, 0.28, 0.39);
                 }
+            }
+        }
+        for (material, at) in Block::ALL.into_iter().zip(layout.palette) {
+            let active = material == selected;
+            mesh.circle(at, br, PANEL);
+            mesh.ring(
+                at,
+                br,
+                br * if active { 0.105 } else { 0.042 },
+                if active { [1., 0.91, 0.48, 1.] } else { WHITE },
+            );
+            let point = |x, y| at + Vec2::new(x, y) * br;
+            let [top, right, base, left, mid, front_left, front_right] = [
+                point(0., -0.55),
+                point(0.47, -0.28),
+                point(0., 0.55),
+                point(-0.47, -0.28),
+                point(0., 0.),
+                point(-0.47, 0.27),
+                point(0.47, 0.27),
+            ];
+            let tint = |shade: f32, side: bool| {
+                let [r, g, b, a] = if side && material == Block::Grass {
+                    Block::Dirt.color()
+                } else {
+                    material.color()
+                };
+                [r * shade, g * shade, b * shade, a]
+            };
+            for (corners, shade, side) in [
+                ([top, right, mid, left], 1., false),
+                ([left, mid, base, front_left], 0.76, true),
+                ([mid, right, front_right, base], 0.52, true),
+            ] {
+                let [a, b, c, d] = corners;
+                mesh.triangle([a, b, c], tint(shade, side));
+                mesh.triangle([a, c, d], tint(shade, side));
             }
         }
         let center = layout.size * 0.5;
