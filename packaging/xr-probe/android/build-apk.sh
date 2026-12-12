@@ -40,6 +40,8 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
       -e 's/versionCode="1"/versionCode="45"/' \
       -e 's/versionName="0.1.0"/versionName="0.30.0-dev"/' \
       -e '/android.hardware.vr.headtracking/s/android:required="true"/android:required="false"/' \
+      -e 's/android:launchMode="singleTask"/android:launchMode="standard"/' \
+      -e "/<\/intent-filter>/r $root/android/AndroidManifest-preview.xml" \
       "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-solo-dev.apk
 elif [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then

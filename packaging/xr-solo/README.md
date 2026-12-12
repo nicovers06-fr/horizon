@@ -8,10 +8,29 @@ probe's lock or its Rust 1.95 requirements.
 On Android this build selects the phone or headset renderer as usual, then
 starts Horizon's in-process solo server for the privately staged
 `horizon-solo/saves/fixture`. It also requires a prepared
-`horizon-solo/resources` for the same game version. It does not import ZIPs,
-download game data, or package Mojang resources. An absent input stops the
-standalone launch instead of selecting the demo. This is presently a
-developer fixture, not an installer or import flow for end users.
+`horizon-solo/resources` for the same game version. It does not download
+game data or package Mojang resources. An absent input stops the standalone
+launch instead of selecting the demo.
+
+### Import a private developer fixture on Android
+
+On the phone or headset, share a ZIP with **Horizon Solo (dev)** through the
+Android file manager. The archive is a private copy prepared by the user,
+not the demo ZIP. Put these entries at its root:
+
+- `horizon-solo.txt`, containing exactly `horizon-solo-bundle-v1` and one LF.
+- `resources/`, containing that player's prepared Horizon resource folder,
+  including `horizon-resources.json` for the correct game version.
+- `saves/fixture/`, containing the disposable creative world with
+  `level.dat`, not the original. Omit the old `session.lock` and custom data
+  packs.
+
+The app stages, validates and then installs one private slot. A ZIP never
+overwrites an installed world, and malformed, oversized, linked and
+traversal entries are refused. Subsequent launches use the installed copy.
+Keep the archive private and do not upload its game data to GitHub.
+This import path requires no ADB, but it does not prepare the user's game
+resources for them. The real-world device test is still required.
 
 Both render paths use the same bounded view of authoritative voxel updates
 and send the actual ray hit to the real server. The viewport uses the

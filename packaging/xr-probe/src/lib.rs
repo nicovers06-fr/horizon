@@ -130,6 +130,8 @@ pub fn check_solo_wire() -> Result<()> {
 
 #[cfg(feature = "horizon-live-solo")]
 mod live_solo;
+#[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
+mod solo_bundle;
 
 /// Distinguish an ordinary preview from a private playable copy at launch.
 #[cfg(feature = "horizon-mesh-probe")]
@@ -1543,6 +1545,27 @@ fn android_main(app: android_activity::AndroidApp) {
             .internal_data_path()
             .context("Android private storage unavailable")
             .and_then(|root| {
+                match android_preview::shared_file(&app) {
+                    Ok(Some((file, _))) => {
+                        let installed = solo_bundle::install(file, &root, |stage| {
+                            horizon_game::SoloPaths::existing(
+                                &stage.join("resources"),
+                                stage,
+                                "fixture",
+                            )?;
+                            Ok(())
+                        });
+                        if let Err(error) = installed {
+                            log::warn!("Horizon solo bundle rejected: {error:#}");
+                            android_preview::solo_bundle_fault(&app);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("Horizon solo handoff rejected: {error:#}");
+                        android_preview::solo_bundle_fault(&app);
+                    }
+                }
                 let root = root.join("horizon-solo");
                 horizon_game::SoloPaths::existing(&root.join("resources"), &root, "fixture")
                     .context("prepared solo resources and private save required")

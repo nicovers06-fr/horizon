@@ -2,18 +2,28 @@
 use std::{fs::File, os::fd::FromRawFd, path::PathBuf};
 
 use android_activity::AndroidApp;
-use anyhow::{Context, Result, ensure};
+#[cfg(not(feature = "horizon-live-solo"))]
+use anyhow::Context;
+use anyhow::{Result, ensure};
 use jni::{
     JavaVM, jni_sig, jni_str,
     objects::{JObject, JString, JValue},
     refs::Global,
 };
 
+#[cfg(not(feature = "horizon-live-solo"))]
 use crate::preview_zip::TempPreview;
 
+#[cfg(not(feature = "horizon-live-solo"))]
 pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
+    shared_file(app)?
+        .map(|(file, path)| TempPreview::load(file, &path))
+        .transpose()
+}
+
+pub(crate) fn shared_file(app: &AndroidApp) -> Result<Option<(File, PathBuf)>> {
     let vm = JavaVM::singleton()?;
-    let input = vm.attach_current_thread_for_scope(|env| -> Result<_> {
+    vm.attach_current_thread_for_scope(|env| -> Result<_> {
         let raw_activity = app.activity_as_ptr().cast();
         // SAFETY: android-activity owns this global reference for android_main.
         let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw_activity)? };
@@ -157,13 +167,11 @@ pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
         // SAFETY: detachFd transferred exclusive ownership to the caller.
         let file = unsafe { File::from_raw_fd(fd) };
         Ok(Some((file, path)))
-    })?;
-    input
-        .map(|(file, path)| TempPreview::load(file, &path))
-        .transpose()
+    })
 }
 
 /// Report the actual result of the Android share handoff, not just app launch.
+#[cfg(not(feature = "horizon-live-solo"))]
 pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
     let dimensions = preview.and_then(|map| {
         crate::region_preview::DiskPreview::open(map.path())
@@ -185,6 +193,7 @@ pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
     });
 }
 
+#[cfg(not(feature = "horizon-live-solo"))]
 pub(crate) fn editable_path(app: &AndroidApp) -> Result<PathBuf> {
     Ok(app
         .internal_data_path()
@@ -192,6 +201,7 @@ pub(crate) fn editable_path(app: &AndroidApp) -> Result<PathBuf> {
         .join("horizon-xr-editable-anvil"))
 }
 
+#[cfg(not(feature = "horizon-live-solo"))]
 pub(crate) fn editable_notice(app: &AndroidApp, installed: bool) {
     toast(app, move |french| match (french, installed) {
         (true, true) => "Copie éditable · pose ou casse de la pierre",
@@ -228,6 +238,17 @@ pub(crate) fn solo_launch_fault(app: &AndroidApp) {
             "Solo Horizon : ressources et copie du monde requises"
         } else {
             "Horizon solo: prepared resources and world copy required"
+        }
+    });
+}
+
+#[cfg(feature = "horizon-live-solo")]
+pub(crate) fn solo_bundle_fault(app: &AndroidApp) {
+    toast(app, |french| {
+        if french {
+            "ZIP solo refusé · sauvegarde existante non remplacée"
+        } else {
+            "Solo ZIP rejected · existing save not replaced"
         }
     });
 }
