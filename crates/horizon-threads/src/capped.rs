@@ -107,9 +107,9 @@ impl<A> Capped<A> {
 }
 
 /// The game's allocator, over mimalloc (`#[global_allocator]` in `horizon-client`'s library).
-pub type Allocator = Capped<mimalloc::MiMalloc>;
+pub type Allocator = Capped<crate::PlatformAllocator>;
 /// A const instance, so the game can name it in a `static`.
-pub const ALLOCATOR: Allocator = Capped(mimalloc::MiMalloc);
+pub const ALLOCATOR: Allocator = Capped(crate::PlatformAllocator);
 
 // SAFETY: every method forwards to the wrapped allocator with the same layout
 // and pointer, and only decides whether to pass the request on at all.

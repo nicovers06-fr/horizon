@@ -385,6 +385,31 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(feature = "horizon-chunk-probe")]
+    #[test]
+    fn corrupt_region_leaves_the_temporary_arena_playable_and_original_bytes_untouched() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-xr-corrupt-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let region = dir.join("r.-1.-1.mca");
+        let bad = b"incomplete region";
+        std::fs::write(&region, bad).unwrap();
+        let mut arena = Arena::default();
+        assert!(arena.load(dir.clone()).is_err());
+        let target = arena.hit(Vec3::new(1.5, 0., 0.), Vec3::NEG_Y).unwrap();
+        assert!(arena.edit(target, true, Vec3::ZERO));
+        assert_eq!(std::fs::read(&region).unwrap(), bad);
+        assert!(arena.writer.is_none());
+        drop(arena);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn finds_block_faces_and_edits_without_damaging_floor() {
         let mut arena = Arena::default();

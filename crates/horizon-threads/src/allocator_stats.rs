@@ -35,6 +35,12 @@ fn in_use(json: &str) -> Option<usize> {
     Some(total)
 }
 
+#[cfg(target_os = "android")]
+fn stats_json() -> Option<String> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
 fn stats_json() -> Option<String> {
     // SAFETY: a null buffer asks mimalloc for one of its own, freed below with its `mi_free`.
     let raw = unsafe { libmimalloc_sys::mi_stats_get_json(0, std::ptr::null_mut()) };
@@ -178,6 +184,7 @@ mod tests {
         assert_eq!(in_use(json), Some(65536 + 2 * 524288));
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn a_freed_large_allocation_returns_to_its_baseline() {
         // The first call makes the buffer the statistics are printed into, and its pages count
@@ -204,6 +211,7 @@ mod tests {
     }
 
     /// The arenas' own numbers are readable in a running program while a large block is live.
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn the_arena_totals_are_readable_while_a_large_block_lives() {
         let _ = arenas().unwrap();

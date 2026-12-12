@@ -35,8 +35,8 @@ if [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
       -e 's/Horizon XR Probe/Horizon XR World/' \
-      -e 's/versionCode="1"/versionCode="4"/' \
-      -e 's/versionName="0.1.0"/versionName="0.4.0"/' "$root/android/AndroidManifest.xml" > "$manifest"
+      -e 's/versionCode="1"/versionCode="5"/' \
+      -e 's/versionName="0.1.0"/versionName="0.4.1"/' "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-chunks-debug.apk
 elif [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-world-probe)

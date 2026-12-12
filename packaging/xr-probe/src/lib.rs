@@ -40,7 +40,7 @@ fn info(message: std::fmt::Arguments<'_>) {
 pub fn run(
     platform: &Platform,
     mut stop: impl FnMut() -> bool,
-    #[cfg(feature = "horizon-chunk-probe")] save: std::path::PathBuf,
+    #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
 ) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
@@ -105,14 +105,24 @@ pub fn run(
     #[cfg(feature = "horizon-world-probe")]
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
+    #[cfg(feature = "horizon-chunk-probe")]
+    let save_available = match save {
+        Some(dir) => match arena.load(dir) {
+            Ok(()) => true,
+            Err(error) => {
+                info(format_args!(
+                    "XR storage unavailable; temporary arena; no files replaced: {error:#}"
+                ));
+                false
+            }
+        },
+        None => {
+            info(format_args!("XR storage path unavailable; temporary arena"));
+            false
+        }
+    };
     #[cfg(feature = "horizon-world-probe")]
-    {
-        #[cfg(feature = "horizon-chunk-probe")]
-        arena
-            .load(save)
-            .context("open the private Horizon XR world")?;
-        pass.set_world_mesh(&arena.mesh());
-    }
+    pass.set_world_mesh(&arena.mesh());
     #[cfg(feature = "horizon-render-probe")]
     info(format_args!(
         "XR-02: Horizon world lines on OpenXR Vulkan queue"
@@ -323,6 +333,14 @@ pub fn run(
                         model: Mat4::from_translation(position)
                             * Mat4::from_scale(Vec3::splat(0.63)),
                         color: [1., 0.91, 0.48, 1.],
+                    });
+                }
+                #[cfg(feature = "horizon-chunk-probe")]
+                if !save_available {
+                    cubes.push(Cube {
+                        model: Mat4::from_translation(Vec3::new(0., 0.18, -1.6))
+                            * Mat4::from_scale(Vec3::splat(0.27)),
+                        color: [1., 0.46, 0.03, 1.],
                     });
                 }
                 eye.draw(
@@ -688,13 +706,9 @@ fn android_main(app: android_activity::AndroidApp) {
     };
     let mut destroyed = false;
     #[cfg(feature = "horizon-chunk-probe")]
-    let Some(save) = app
+    let save = app
         .internal_data_path()
-        .map(|dir| dir.join("horizon-xr-world").join("region"))
-    else {
-        log::error!("Android did not provide private storage for the XR world");
-        return;
-    };
+        .map(|dir| dir.join("horizon-xr-world").join("region"));
     let result = run(
         &platform,
         || {

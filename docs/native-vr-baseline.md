@@ -98,3 +98,17 @@ The game renderer bridge is unchanged; fixture meshing still uses the
 terrain ABI and not Horizon's registry-driven chunk mesher. No general
 world streaming or imports are claimed. Next: connect the engine's full
 chunk/mesh and runtime paths rather than extrapolating from the fixed arena.
+
+## Quest startup regression in 0.4.0
+
+A user reported that XR-03b closed every time on Quest 3, with no error
+visible. Comparing its library to the previously working XR-03a APK
+showed a new mimalloc process initializer in the Android ELF's
+`INIT_ARRAY`. It runs before `ANativeActivity_onCreate`. The 0.4.1
+candidate removes this Android dependency and uses the platform
+allocator; a physical retest is still needed to establish causality.
+
+Storage errors now keep the arena running in temporary mode rather than
+returning from the NativeActivity. A visible orange cube indicates that
+saves are disabled; no unreadable region is replaced. Package identity
+and the private save location do not change.

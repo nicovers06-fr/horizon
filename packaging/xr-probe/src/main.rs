@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
         &(),
         || stop.load(Ordering::Relaxed),
         #[cfg(feature = "horizon-chunk-probe")]
-        save,
+        Some(save),
     )
 }
 

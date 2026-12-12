@@ -98,16 +98,26 @@ impl Grid {
             for z in -1..=0 {
                 let key = ChunkPos::new(x, z);
                 let path = region_path(dir, key);
-                let mut file = match RegionFile::open(&path) {
-                    Ok(file) => file,
+                let metadata = match fs::metadata(&path) {
+                    Ok(metadata) => metadata,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                     Err(error) => {
-                        return Err(error).with_context(|| format!("open XR region {x},{z}"));
+                        return Err(error).with_context(|| format!("inspect XR region {x},{z}"));
                     }
                 };
-                if let Some(record) = file.read(key)? {
-                    loaded.insert(key, self.decode(record, key)?);
-                }
+                // RegionFile's general-purpose reader can treat a short or missing header
+                // as an empty region. Each XR region exists only after a saved chunk, so
+                // treat an existing file without that record as unreadable, not new.
+                ensure!(
+                    metadata.is_file() && metadata.len() >= 8192,
+                    "truncated XR region {x},{z}"
+                );
+                let mut file =
+                    RegionFile::open(&path).with_context(|| format!("open XR region {x},{z}"))?;
+                let record = file
+                    .read(key)?
+                    .with_context(|| format!("XR region {x},{z} has no arena chunk"))?;
+                loaded.insert(key, self.decode(record, key)?);
             }
         }
         // Never install a partially loaded world if one of its columns is invalid.

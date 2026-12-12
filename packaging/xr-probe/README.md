@@ -175,3 +175,15 @@ not overwritten by a fallback world.
 The four columns are kept resident and rendered with the XR arena mesher
 and Horizon terrain shader; no general Java save import, infinite chunks,
 server, or full Horizon client loop is enabled yet.
+
+### Quest startup recovery (0.4.1)
+
+Install the newer APK over 0.4.0, using the same developer test key. The
+Android build uses the system allocator; it no longer links mimalloc or
+runs its initializer at library load. Desktop allocation behavior is unchanged.
+The APK retains the same package ID and private save path.
+
+A storage error no longer exits the app. An orange wireframe cube floating
+near the start means **temporary arena, saves disabled**. The app does not
+replace unreadable save files. If the cube appears, or the app still closes
+at launch, report the symptom before removing the app or clearing its data.
