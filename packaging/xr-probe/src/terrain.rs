@@ -7,7 +7,10 @@ const SHADER: &str = include!("terrain_shader.wgsl.rs");
 include!(concat!(env!("OUT_DIR"), "/terrain_abi.rs"));
 
 const WIDTH: u32 = 16;
+#[cfg(not(feature = "horizon-mesh-probe"))]
 const LAYERS: u32 = 4;
+#[cfg(feature = "horizon-mesh-probe")]
+const LAYERS: u32 = 6;
 const LABEL: &str = "Horizon XR terrain";
 pub(crate) const SKY: [f32; 4] = [0.20, 0.43, 0.67, 1.0];
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -123,7 +126,7 @@ impl Terrain {
             texture.create_view(&Default::default())
         };
         let sprites = rgba(
-            "Original grass, clay and stone tiles",
+            "Original XR terrain tiles",
             WIDTH,
             WIDTH,
             LAYERS,
@@ -296,6 +299,16 @@ fn sprites() -> Vec<u8> {
                     1 if y < 5 + x % 3 => [86, 151, 60],
                     1 => [144, 91, 56],
                     2 => [146, 97, 63],
+                    4 => {
+                        let grain = ((x * 19 + (y / 5) * 7) % 31) as i32;
+                        [86 + grain, 53 + grain / 2, 29 + grain / 3]
+                    }
+                    5 => {
+                        let d = (x.abs_diff(7) + y.abs_diff(8)) as i32;
+                        let rings = if d % 4 < 2 { 25 } else { 0 };
+                        [163 + rings, 105 + rings, 55 + rings / 2]
+                    }
+
                     _ => [123, 140, 159],
                 };
                 out.extend(base.map(|v| (v + speck).clamp(0, 255) as u8));
@@ -420,7 +433,7 @@ mod tests {
             .sum::<usize>();
         assert!(faces > 100);
         assert_eq!(bytes.len(), faces * 24 * 6);
-        for layer in 0..LAYERS as u16 {
+        for layer in [0_u16, 1, 2, 3] {
             assert!(
                 bytes
                     .chunks_exact(24)

@@ -159,3 +159,14 @@ chunk decoder without needing external files. B on the right Touch/PICO 4
 controller swaps the live arena and the read-only sample; returning restores
 the same in-memory arena and background writer. The optional file-based
 preview remains available. No developer bridge is needed for the sample.
+
+## XR-03e: Canonical block-state decoding (0.7.0)
+
+Nicolas confirmed the self-contained 0.6.1 sample on his Quest 3. XR-03e
+feeds a small asset-free palette into Horizon's core `BlockRegistry` and
+`BlockSection`, normalizing Java-style and Horizon descriptors before
+decoding. The preview keeps canonical numeric identity until mapping it to
+diagnostic terrain materials; the same oak state yields different end faces
+according to its `axis`. The bundled scene, reached with B, demonstrates
+vertical and horizontal logs without touching the old arena or its writer.
+No complete registry resource/asset pipeline or arbitrary gameplay is claimed.

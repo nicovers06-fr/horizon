@@ -282,3 +282,19 @@ Horizon, so no file copy, developer bridge, or Minecraft assets are needed.
 The view starts at the entrance each time you switch. The button uses the
 standard OpenXR path for Touch/PICO 4, with original bindings preserved if
 that path is unavailable. Physical verification is separate on each device.
+
+### 0.7.0: Horizon's block registry and oriented logs
+
+Press **B on the right controller** to see a wooden frame alongside the
+stone wall. Look at the log ends: their ring faces follow the vertical posts
+and the two horizontal beam directions. Press **B** again to return to the
+unchanged editable arena. Version code 10 installs over the earlier APK.
+
+The preview now decodes each relevant palette/section with Horizon's
+`BlockRegistry` and `BlockSection`. The built-in subset adds oak logs with
+all three valid axes, correctly defaults omitted axis to Y, and rejects
+invalid states. The renderer uses original diagnostic bark and ring tiles;
+it does not load Minecraft assets. A desktop world's palette entries for
+the sampled sections must all be in this small registry. The original arena
+save, gameplay and preview-file entry points are unchanged. This is not the
+full desktop registry, server loop or dynamic chunk renderer.

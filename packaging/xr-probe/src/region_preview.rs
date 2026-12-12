@@ -12,13 +12,13 @@ use horizon_core::{
     position::{BlockPos, ChunkPos},
 };
 use horizon_world::{
-    chunk::{BlockState, ChunkData, PalettedContainer},
+    chunk::ChunkData,
     compression::Compression,
     region::{ChunkRecord, RegionFile},
 };
 
 use crate::{
-    bundled_sample,
+    bundled_sample, preview_registry,
     world::{X, Y, Z},
 };
 
@@ -131,11 +131,9 @@ impl Patch {
                     if (first.section().y..=last.section().y).contains(&i32::from(*y))
                         && let Some(states) = s.get("block_states")
                     {
-                        decoded
-                            .insert(i32::from(*y), PalettedContainer::from_nbt(states, 4096, 4)?);
+                        decoded.insert(i32::from(*y), preview_registry::decode_section(states)?);
                     }
                 }
-                let mut palette = HashMap::new();
                 for x in X {
                     for z in Z {
                         if local(x, 0, z).chunk() != key {
@@ -146,16 +144,9 @@ impl Patch {
                             let Some(section) = decoded.get(&p.section().y) else {
                                 continue;
                             };
-                            let entry = section.get(p.section_index())?;
-                            let material = match palette.get(entry) {
-                                Some(value) => *value,
-                                None => {
-                                    let value = material(entry)?;
-                                    palette.insert(entry.clone(), value);
-                                    value
-                                }
-                            };
-                            if let Some(value) = material {
+                            if let Some(value) =
+                                preview_registry::material(section.get(p.section_index())?)
+                            {
                                 cells.insert([x, y, z], value);
                             }
                         }
@@ -180,33 +171,11 @@ impl Patch {
     }
 }
 
-fn material(tag: &Tag) -> Result<Option<u16>> {
-    let state = if let Some(name) = tag.get("Name") {
-        let mut fields = vec![("id", name.clone())];
-        if let Some(properties) = tag.get("Properties") {
-            fields.push(("properties", properties.clone()));
-        }
-        BlockState::from_nbt(&Tag::compound(fields))?
-    } else {
-        BlockState::from_nbt(tag)?
-    };
-    // Only opaque solid cubes and air that the probe actually renders and
-    // collides with. Do not silently flatten fluids, slabs or unknown blocks.
-    let key = state.name.as_str();
-    Ok(match key {
-        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" => None,
-        "minecraft:grass_block" => Some(0),
-        "minecraft:dirt" | "minecraft:coarse_dirt" => Some(2),
-        "minecraft:stone" | "minecraft:cobblestone" | "minecraft:bedrock" => Some(3),
-        _ => anyhow::bail!("unsupported preview state: {key}"),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use horizon_core::nbt::{JavaString, NamedTag};
-    use horizon_world::DATA_VERSION;
+    use horizon_world::{DATA_VERSION, chunk::PalettedContainer};
 
     struct Fixture(std::path::PathBuf);
 

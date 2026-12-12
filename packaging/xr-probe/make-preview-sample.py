@@ -21,13 +21,17 @@ def sequence(tag, values):
     return struct.pack(">Bi", tag, len(values)) + b"".join(values)
 
 
-def block(name):
-    return field(8, "Name", nbt_string("minecraft:" + name)) + b"\0"
+def block(name, properties=()):
+    state = field(8, "Name", nbt_string("minecraft:" + name))
+    if properties:
+        contents = b"".join(field(8, key, nbt_string(value)) for key, value in properties)
+        state += field(10, "Properties", contents + b"\0")
+    return state + b"\0"
 
 
 def chunk_bytes(cx, cz, version):
     # This fixture crosses both signed region boundaries. Make an asymmetric
-    # stone wall with two grass pillars on a patterned floor near spawn.
+    # stone wall and an oak frame on a patterned floor near spawn.
     words = [0] * 256
     for i in range(4096):
         x, y, z = (i & 15) + 16 * cx, i >> 8, ((i >> 4) & 15) + 16 * cz
@@ -36,10 +40,15 @@ def chunk_bytes(cx, cz, version):
             material = 1 if (x + z) % 4 else 3
         if z == -8 and -4 <= x <= 4 and 1 <= y <= (3 if x % 2 == 0 else 2):
             material = 2
-        if (x, z) in {(-4, -4), (3, -5)} and 1 <= y <= 3:
-            material = 1
+        if (x, z) in {(-4, -5), (3, -5)} and 1 <= y <= 3:
+            material = 4
+        if z == -5 and y == 4 and -4 <= x <= 3:
+            material = 5
+        if x == 3 and y == 4 and -4 <= z <= -2:
+            material = 6
         words[i // 16] |= material << ((i % 16) * 4)
     palette = [block(name) for name in ("air", "grass_block", "stone", "dirt")]
+    palette += [block("oak_log", (("axis", axis),)) for axis in ("y", "x", "z")]
     states = field(9, "palette", sequence(10, palette))
     states += field(12, "data", struct.pack(">i256Q", len(words), *words))
     section = field(1, "Y", bytes([4])) + field(10, "block_states", states + b"\0") + b"\0"

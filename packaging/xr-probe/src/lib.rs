@@ -10,6 +10,8 @@ mod chunks;
 mod interop;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
+mod preview_registry;
+#[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;

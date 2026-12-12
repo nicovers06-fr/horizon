@@ -1,0 +1,147 @@
+//! Registry for the sample's asset-free subset. The registry/section logic
+//! belongs to Horizon; this module only declares states and diagnostic visuals.
+use std::{collections::BTreeMap, sync::OnceLock};
+
+use anyhow::{Context, Result};
+use horizon_core::nbt::{JavaString, Tag};
+use horizon_world::{
+    DATA_VERSION,
+    chunk::{BlockSection, BlockState},
+    registry::{BlockRegistry, BlockStateId},
+};
+
+pub(crate) const LOG_Y: u16 = 4;
+pub(crate) const LOG_X: u16 = 5;
+pub(crate) const LOG_Z: u16 = 6;
+pub(crate) const BARK: u16 = 4;
+pub(crate) const RINGS: u16 = 5;
+
+pub(crate) fn registry() -> &'static BlockRegistry {
+    static REGISTRY: OnceLock<BlockRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut defaults = BTreeMap::new();
+        let mut states = Vec::new();
+        let mut state = |name: &str, properties: Option<(&str, &str)>| {
+            defaults
+                .entry(JavaString::from(name))
+                .or_insert(Tag::Int(states.len() as i32));
+            states.push(
+                BlockState {
+                    name: name.into(),
+                    properties: properties
+                        .into_iter()
+                        .map(|(k, v)| (k.into(), v.into()))
+                        .collect(),
+                }
+                .to_nbt(),
+            );
+        };
+        for name in [
+            "minecraft:air",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+            "minecraft:dirt",
+            "minecraft:coarse_dirt",
+            "minecraft:stone",
+            "minecraft:cobblestone",
+            "minecraft:bedrock",
+        ] {
+            state(name, None);
+        }
+        for snowy in ["false", "true"] {
+            state("minecraft:grass_block", Some(("snowy", snowy)));
+        }
+        for axis in ["y", "x", "z"] {
+            state("minecraft:oak_log", Some(("axis", axis)));
+        }
+        BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("states", Tag::List(states)),
+            ("defaults", Tag::Compound(defaults)),
+        ]))
+        .expect("checked-in XR state declarations are valid")
+    })
+}
+
+/// Accept the Java-style palette and Horizon's own id/properties encoding.
+/// Resolving IDs, applying omitted defaults and validating packed storage
+/// remain in Horizon's BlockSection implementation.
+pub(crate) fn decode_section(container: &Tag) -> Result<BlockSection<'static>> {
+    let mut container = container.clone();
+    if let Some(Tag::List(entries)) = container.get_mut("palette") {
+        for entry in entries {
+            if let Some(name) = entry.get("Name") {
+                let mut fields = vec![("id", name.clone())];
+                if let Some(properties) = entry.get("Properties") {
+                    fields.push(("properties", properties.clone()));
+                }
+                *entry = Tag::compound(fields);
+            }
+            // Attach the offending state to a readable diagnostic on fallback.
+            let descriptor = BlockState::from_nbt(entry)?;
+            registry().resolve(&descriptor).with_context(|| {
+                format!("unsupported or invalid preview state: {}", descriptor.name)
+            })?;
+        }
+    }
+    Ok(BlockSection::from_nbt(&container, registry())?)
+}
+
+/// Choose a render material using the resolved canonical state, not raw tags.
+pub(crate) fn material(id: BlockStateId) -> Option<u16> {
+    let state = registry().state(id).expect("decoded block state");
+    match state.name.as_str() {
+        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" => None,
+        "minecraft:grass_block" => Some(0),
+        "minecraft:dirt" | "minecraft:coarse_dirt" => Some(2),
+        "minecraft:stone" | "minecraft:cobblestone" | "minecraft:bedrock" => Some(3),
+        "minecraft:oak_log" => match state.properties.get("axis").map(String::as_str) {
+            Some("x") => Some(LOG_X),
+            Some("y") => Some(LOG_Y),
+            Some("z") => Some(LOG_Z),
+            _ => unreachable!("preview registry defines valid log axes"),
+        },
+        _ => unreachable!("preview registry declares materials only for supported blocks"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn horizon_resolves_default_validates_invalid_and_preserves_axial_state() {
+        let state = |axis: Option<&str>| {
+            let mut fields = vec![("Name", Tag::String("minecraft:oak_log".into()))];
+            if let Some(axis) = axis {
+                fields.push((
+                    "Properties",
+                    Tag::compound([("axis", Tag::String(axis.into()))]),
+                ));
+            }
+            Tag::compound([("palette", Tag::List(vec![Tag::compound(fields)]))])
+        };
+        let default = decode_section(&state(None)).unwrap().get(0).unwrap();
+        let horizontal = decode_section(&state(Some("z"))).unwrap().get(0).unwrap();
+        assert_ne!(default, horizontal);
+        assert_eq!(
+            registry()
+                .state(default)
+                .unwrap()
+                .properties
+                .get("axis")
+                .unwrap(),
+            "y"
+        );
+        assert_eq!(
+            registry()
+                .state(horizontal)
+                .unwrap()
+                .properties
+                .get("axis")
+                .unwrap(),
+            "z"
+        );
+        assert!(decode_section(&state(Some("bad"))).is_err());
+    }
+}

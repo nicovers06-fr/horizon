@@ -53,6 +53,18 @@ fn shade(direction: Direction) -> u8 {
     }
 }
 
+fn face_layer(material: u16, face: Direction) -> u16 {
+    use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};
+    use Direction::*;
+    match (material, face) {
+        (0, Up) => 0,
+        (0, _) => 1,
+        (LOG_X, West | East) | (LOG_Y, Down | Up) | (LOG_Z, North | South) => RINGS,
+        (LOG_X | LOG_Y | LOG_Z, _) => BARK,
+        _ => material,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Cache {
     columns: BTreeMap<(i32, i32), Vec<TerrainVertex>>,
@@ -123,11 +135,7 @@ fn column(
                     if block([x + dx, y + dy, z + dz]).is_some() {
                         continue;
                     }
-                    let layer = if layer == 0 && face.facing != Direction::Up {
-                        1
-                    } else {
-                        layer
-                    };
+                    let layer = face_layer(layer, face.facing);
                     let shade = shade(face.facing);
                     let color = u32::from_le_bytes([shade, shade, shade, 255]);
                     let base = [x, y, z];
@@ -153,6 +161,24 @@ fn column(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wood_rings_only_face_the_registered_axis() {
+        use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};
+        use Direction::*;
+        assert_eq!(
+            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_X, f)),
+            [RINGS, RINGS, BARK, BARK, BARK, BARK]
+        );
+        assert_eq!(
+            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_Y, f)),
+            [BARK, BARK, RINGS, RINGS, BARK, BARK]
+        );
+        assert_eq!(
+            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_Z, f)),
+            [BARK, BARK, BARK, BARK, RINGS, RINGS]
+        );
+    }
+
     #[test]
     fn baked_faces_have_expected_winding_and_unit_uvs() {
         for (quad, want) in unit_faces().iter().zip(Direction::ALL) {

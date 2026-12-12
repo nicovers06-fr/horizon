@@ -410,6 +410,25 @@ mod tests {
         assert!(scene.is_preview());
         assert_eq!(scene.voxel([0, 2, -8]), Some(3), "bundled stone wall");
         assert_eq!(scene.voxel([0, -1, 0]), Some(2), "bundled floor pattern");
+        assert_eq!(
+            scene.voxel([-4, 1, -5]),
+            Some(crate::preview_registry::LOG_Y)
+        );
+        assert_eq!(
+            scene.voxel([0, 3, -5]),
+            Some(crate::preview_registry::LOG_X)
+        );
+        assert_eq!(
+            scene.voxel([3, 3, -3]),
+            Some(crate::preview_registry::LOG_Z)
+        );
+        let preview_mesh = scene.mesh();
+        for layer in [crate::preview_registry::BARK, crate::preview_registry::RINGS] {
+            assert!(preview_mesh.chunks_exact(24).any(|vertex| {
+                u16::from_le_bytes([vertex[16], vertex[17]])
+                    == horizon_assets::terrain_vertex::OPAQUE_LAYER | layer
+            }));
+        }
         assert_eq!(scene.voxel(cell), None);
         let hit = Hit {
             cell: [0, 2, -8],
