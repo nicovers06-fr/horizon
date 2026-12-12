@@ -225,3 +225,48 @@ center where the two sides meet: no block faces should disappear.
 The desktop world mesher's complete block registry, mod/material/model
 lookups, ambient lighting and dynamic delivery loop are not running in
 this build. The next integration needs to connect those systems.
+
+## XR-03d: read-only Anvil terrain preview (0.6.0)
+
+The default launch still loads the editable arena and the existing private save.
+An optional preview reads a bounded 13 × 17 × 6-block patch from a **copy** of
+the Overworld's Anvil region files using Horizon's NBT/region and section
+decoders. Use a world saved with this Horizon checkout's current data version;
+old worlds are not migrated. Close the source game before copying its files.
+
+In the preview directory put the required `region/r.X.Z.mca` files and a
+plain-text `origin.txt` containing three integers `X Y Z`. Choose Y as the
+floor's block coordinate, not the player's eye position. The patch looks
+toward negative Z. The origin must have blocks beneath the player and three
+blocks of clearance. The player can look, move with both sticks and aim,
+but cannot place or break blocks in this mode. Walking off the loaded floor
+is prevented. The current materials support grass, dirt/coarse dirt,
+stone/cobblestone/bedrock and air; other blocks in the crop, missing chunks,
+private XR arena regions and external chunk payloads are rejected. The arena
+reopens normally if no origin marker is found. A magenta cube and an
+`HorizonXR` log entry indicate a rejected preview; neither save is overwritten.
+
+On Linux, set an explicit preview directory. Validate the same reader without
+an OpenXR runtime via:
+
+```bash
+HORIZON_XR_PREVIEW=/path/to/preview ./horizon-xr-mesh-arm64 --check-preview
+HORIZON_XR_PREVIEW=/path/to/preview ./horizon-xr-mesh-arm64
+```
+
+On Quest/PICO the app looks for `horizon-xr-preview` in its app-specific
+external data directory. With a developer ADB connection, place a sample
+there, restart Horizon XR World, and verify that the patterned floor and
+stone wall appear. These steps do not need a Minecraft installation:
+
+```bash
+python3 packaging/xr-probe/make-preview-sample.py /tmp/horizon-xr-preview
+base=/sdcard/Android/data/fr.nicovers06.horizonxrrenderprobe/files
+adb shell mkdir -p "$base/horizon-xr-preview"
+adb push /tmp/horizon-xr-preview/. "$base/horizon-xr-preview/"
+```
+
+To switch back, close the app and rename `origin.txt` to `origin.disabled`
+in that external directory. Your arena save remains in internal app storage.
+This milestone does not load a full world, gameplay, entities, mods, fluids,
+arbitrary block models, or Java game assets.

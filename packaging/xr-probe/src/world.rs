@@ -9,9 +9,9 @@ const BLOCK: f32 = 0.62;
 pub(crate) const ORIGIN: Vec3 = Vec3::new(0., -1.35, 0.);
 const RADIUS: f32 = 0.19;
 const SPEED: f32 = 1.35;
-const X: std::ops::RangeInclusive<i32> = -6..=6;
-const Z: std::ops::RangeInclusive<i32> = -13..=3;
-const Y: std::ops::RangeInclusive<i32> = -1..=4;
+pub(crate) const X: std::ops::RangeInclusive<i32> = -6..=6;
+pub(crate) const Z: std::ops::RangeInclusive<i32> = -13..=3;
+pub(crate) const Y: std::ops::RangeInclusive<i32> = -1..=4;
 
 #[cfg_attr(not(feature = "horizon-chunk-probe"), derive(Default))]
 pub(crate) struct Arena {
@@ -23,6 +23,8 @@ pub(crate) struct Arena {
     writer: Option<crate::chunks::Writer>,
     #[cfg(feature = "horizon-mesh-probe")]
     mesh_cache: std::cell::RefCell<crate::chunk_mesh::Cache>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    preview: Option<crate::region_preview::Patch>,
 }
 
 #[cfg(feature = "horizon-chunk-probe")]
@@ -44,11 +46,28 @@ impl Default for Arena {
             writer: None,
             #[cfg(feature = "horizon-mesh-probe")]
             mesh_cache: Default::default(),
+            #[cfg(feature = "horizon-mesh-probe")]
+            preview: None,
         }
     }
 }
 
 impl Arena {
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn is_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn load_preview(&mut self, path: &std::path::Path) -> anyhow::Result<bool> {
+        let Some(patch) = crate::region_preview::Patch::open(path)? else {
+            return Ok(false);
+        };
+        self.preview = Some(patch);
+        self.mesh_cache = Default::default();
+        Ok(true)
+    }
+
     #[cfg(feature = "horizon-chunk-probe")]
     pub(crate) fn load(&mut self, path: std::path::PathBuf) -> Result<(), (u8, anyhow::Error)> {
         // Acquire the writer's exclusive lock before reading any existing chunks.
@@ -87,7 +106,13 @@ impl Arena {
             Self::base(p)
         }
         #[cfg(feature = "horizon-chunk-probe")]
-        self.grid.get(p)
+        {
+            #[cfg(feature = "horizon-mesh-probe")]
+            if let Some(preview) = &self.preview {
+                return preview.get(p);
+            }
+            self.grid.get(p)
+        }
     }
 
     fn base([x, y, z]: [i32; 3]) -> Option<u16> {
@@ -124,6 +149,10 @@ impl Arena {
             return false;
         }
         for x in lo.x..=hi.x {
+            #[cfg(feature = "horizon-mesh-probe")]
+            if self.preview.is_some() && (lo.z..=hi.z).any(|z| self.voxel([x, -1, z]).is_none()) {
+                return false;
+            }
             for y in 0..=hi.y.min(*Y.end()) {
                 for z in lo.z..=hi.z {
                     if self.voxel([x, y, z]).is_some() {
@@ -178,6 +207,10 @@ impl Arena {
     }
 
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        #[cfg(feature = "horizon-mesh-probe")]
+        if self.preview.is_some() {
+            return false;
+        }
         if place {
             let Some(p @ [x, y, z]) = hit.prior else {
                 return false;

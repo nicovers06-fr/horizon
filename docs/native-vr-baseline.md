@@ -136,3 +136,17 @@ a chunk boundary, outward winding, save compatibility and stereo output.
 The GPU buffer is still uploaded together; complete registry-driven meshing,
 world loading/streaming and physical-device input/performance validation
 are separate milestones.
+
+## XR-03d: Optional preview from Anvil region files
+
+The user confirmed XR-03c on Quest 3. XR-03d adds an opt-in, read-only
+preview of a small patch from current-version Overworld Anvil files,
+including negative-coordinate chunks and region boundaries. Horizon's
+region reader and paletted-section decoder supply the actual voxels;
+the shared XR box mesh displays only its supported solid block types.
+The imported file is not opened for writing, the preview never starts
+the arena writer, and on import failure the original arena boots.
+See [XR probe instructions](../packaging/xr-probe/README.md#xr-03d-read-only-anvil-terrain-preview-060)
+for generating an original sample or using a copied save. Complete
+registry-driven rendering, simulation, asset preparation and streaming
+are still separate work.

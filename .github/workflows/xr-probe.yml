@@ -63,6 +63,12 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-chunk-probe
           cargo +1.95.0 clippy --locked --all-targets --features horizon-mesh-probe -- -D warnings
           cargo +1.95.0 test --locked --features horizon-mesh-probe
+      - name: Validate the standalone Anvil sample through the XR entry point
+        working-directory: packaging/xr-probe
+        run: |
+          preview="$RUNNER_TEMP/horizon-xr-preview"
+          python3 make-preview-sample.py "$preview"
+          HORIZON_XR_PREVIEW="$preview" cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |

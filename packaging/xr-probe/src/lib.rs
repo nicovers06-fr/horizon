@@ -7,6 +7,8 @@ mod chunks;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 mod math;
+#[cfg(feature = "horizon-mesh-probe")]
+mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
 mod vulkan;
@@ -38,11 +40,19 @@ fn info(message: std::fmt::Arguments<'_>) {
     eprintln!("{message}");
 }
 
+/// Check the exact same preview loader as the XR entry point, without a headset.
+#[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+pub fn check_preview(dir: &std::path::Path) -> Result<()> {
+    region_preview::Patch::open(dir)?.context("missing preview origin.txt")?;
+    Ok(())
+}
+
 /// Runs a native OpenXR session; the host checks its lifecycle between frames.
 pub fn run(
     platform: &Platform,
     mut stop: impl FnMut() -> bool,
     #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
 ) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
@@ -107,6 +117,23 @@ pub fn run(
     #[cfg(feature = "horizon-world-probe")]
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
+    #[cfg(feature = "horizon-mesh-probe")]
+    let (save, preview_fault) = match preview {
+        Some(dir) => match arena.load_preview(&dir) {
+            Ok(true) => {
+                info(format_args!("Read-only Horizon region preview loaded"));
+                (None, false)
+            }
+            Ok(false) => (save, false),
+            Err(error) => {
+                info(format_args!(
+                    "Region preview rejected; using arena: {error:#}"
+                ));
+                (save, true)
+            }
+        },
+        None => (save, false),
+    };
     #[cfg(feature = "horizon-chunk-probe")]
     let storage_fault = match save {
         Some(dir) => match arena.load(dir) {
@@ -118,6 +145,8 @@ pub fn run(
                 code
             }
         },
+        #[cfg(feature = "horizon-mesh-probe")]
+        None if arena.is_preview() => 0,
         None => {
             info(format_args!("XR storage path unavailable; temporary arena"));
             1
@@ -346,6 +375,14 @@ pub fn run(
                             -1.6,
                         )) * Mat4::from_scale(Vec3::splat(0.27)),
                         color: [1., 0.46, 0.03, 1.],
+                    });
+                }
+                #[cfg(feature = "horizon-mesh-probe")]
+                if preview_fault {
+                    cubes.push(Cube {
+                        model: Mat4::from_translation(Vec3::new(0.52, 0.18, -1.6))
+                            * Mat4::from_scale(Vec3::splat(0.27)),
+                        color: [0.83, 0.16, 0.65, 1.],
                     });
                 }
                 eye.draw(
@@ -726,6 +763,9 @@ fn android_main(app: android_activity::AndroidApp) {
         },
         #[cfg(feature = "horizon-chunk-probe")]
         save,
+        #[cfg(feature = "horizon-mesh-probe")]
+        app.external_data_path()
+            .map(|dir| dir.join("horizon-xr-preview")),
     );
     if let Err(error) = result {
         log::error!("{error:#}");

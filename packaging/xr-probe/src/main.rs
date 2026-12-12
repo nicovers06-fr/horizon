@@ -5,6 +5,21 @@ fn main() -> anyhow::Result<()> {
         atomic::{AtomicBool, Ordering},
     };
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    let preview = std::env::var_os("HORIZON_XR_PREVIEW").map(std::path::PathBuf::from);
+    #[cfg(feature = "horizon-mesh-probe")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--check-preview")
+    {
+        let dir = preview
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("set HORIZON_XR_PREVIEW"))?;
+        horizon_xr_probe::check_preview(dir)?;
+        println!("Horizon XR region preview OK");
+        return Ok(());
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
@@ -23,6 +38,8 @@ fn main() -> anyhow::Result<()> {
         || stop.load(Ordering::Relaxed),
         #[cfg(feature = "horizon-chunk-probe")]
         Some(save),
+        #[cfg(feature = "horizon-mesh-probe")]
+        preview,
     )
 }
 
