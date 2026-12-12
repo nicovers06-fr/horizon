@@ -648,6 +648,25 @@ mod tests {
 
     #[cfg(feature = "horizon-mesh-probe")]
     #[test]
+    fn phone_walk_continues_past_the_previous_eastern_edge() {
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        let mut player = Player::default();
+        for frame in 0..1050 {
+            player.tick_touch(&scene, Vec3::NEG_Z, Vec2::X, frame * 30_000_000);
+            let eye = player.transform().transform_point3(Vec3::ZERO);
+            let x = (eye.x / BLOCK).floor() as i32;
+            crate::preview_stream::tests::keep_up_with_player(scene.stream.as_mut().unwrap(), x, 0);
+        }
+        let eye = player.transform().transform_point3(Vec3::ZERO);
+        assert!(eye.x > 40. && eye.z.abs() < 0.001, "{eye:?}");
+        assert!(!scene.mesh().is_empty());
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
     fn sample_button_is_edge_triggered_preserves_arena_and_never_edits_preview() {
         let mut scene = Arena::default();
         let mut sample = SampleSwitch::new().unwrap();

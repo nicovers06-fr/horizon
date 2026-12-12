@@ -20,6 +20,8 @@ mod flat_surface;
 mod interop;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
+mod preview_generation;
+#[cfg(feature = "horizon-mesh-probe")]
 mod preview_models;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_registry;

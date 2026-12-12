@@ -16,6 +16,8 @@ use crate::region_preview::{DiskPreview, Patch};
 
 const FIRST: i32 = -6;
 const LAST: i32 = 0;
+// Bound coordinates well inside the useful precision of the f32 renderer.
+const GENERATED_BOUND: i32 = 2048;
 const START: [i32; 2] = [-1, 0];
 type Tile = [i32; 2];
 type Tiles = BTreeMap<Tile, Arc<Patch>>;
@@ -83,10 +85,16 @@ impl Stream {
     pub(crate) fn new() -> Result<Self> {
         Self::with_loader(
             Extent::Grid {
-                x_bounds: [-2, 2],
-                z_bounds: [FIRST, LAST],
+                x_bounds: [-GENERATED_BOUND, GENERATED_BOUND - 1],
+                z_bounds: [-GENERATED_BOUND, GENERATED_BOUND - 1],
             },
-            Patch::bundled_tile,
+            |tile @ [x, z]| {
+                if (-2..=2).contains(&x) && (FIRST..=LAST).contains(&z) {
+                    Patch::bundled_tile(tile)
+                } else {
+                    Ok(Patch::generated_tile(tile))
+                }
+            },
         )
     }
 
@@ -285,6 +293,41 @@ pub(crate) mod tests {
         let published = stream.update(x, z);
         stream.reply = original;
         published
+    }
+
+    pub(crate) fn keep_up_with_player(stream: &mut Stream, x: i32, z: i32) {
+        let wanted = stream.extent.neighbors(x, z);
+        if !stream.visible.keys().copied().eq(wanted.iter().copied()) {
+            assert!(publish_worker_reply(stream, x, z));
+        }
+    }
+
+    #[test]
+    fn procedural_window_crosses_all_old_edges_and_stays_bounded() {
+        for (start, delta) in [
+            ([46, 0], [1, 0]),
+            ([-30, 0], [-1, 0]),
+            ([0, 14], [0, 1]),
+            ([0, -94], [0, -1]),
+        ] {
+            let mut s = Stream::new().unwrap();
+            let at = |i| [start[0] + delta[0] * i, start[1] + delta[1] * i];
+            let [x, z] = at(30);
+            keep_up_with_player(&mut s, x, z);
+            let block = [x, -1, z];
+            let floor = s.get(block);
+            assert!(floor.is_some());
+            for i in [55, 85, 110, 30] {
+                let [x, z] = at(i);
+                keep_up_with_player(&mut s, x, z);
+                assert!(s.get([x, -1, z]).is_some());
+                assert_eq!(s.visible.len(), 9);
+            }
+            assert_eq!(s.get(block), floor);
+            s.reset();
+            assert!(s.get(block).is_none());
+            assert!(s.get([0, -1, 0]).is_some());
+        }
     }
 
     fn load(stream: &mut Stream, z: i32) {

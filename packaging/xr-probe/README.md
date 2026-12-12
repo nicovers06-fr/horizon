@@ -487,3 +487,16 @@ touch threshold, and disappears when you release. Start on the left to
 walk or strafe, and on the right to look. Both work together, and a finger
 keeps its role even if it crosses the middle. The + and − buttons retain
 place and break, and physical VR controllers are unchanged.
+
+### 0.15.0: Beyond the sample boundaries
+
+The built-in mountain/B scene keeps its original trail, arches and start.
+Beyond its former edges, the worker creates deterministic terrain tiles
+with gentle changes in height. Retracing a route recreates the same tiles;
+at most nine are visible at once. There is still a distant coordinate
+limit, and the world is a read-only preview.
+
+In the built-in scene, push the left stick directly right from spawn,
+walk through both stone arches and continue onto the new grass. Turn back
+or use the home button to reset. No ZIP is needed. Imported maps remain
+finite and are never extrapolated; the saved arena is unchanged.

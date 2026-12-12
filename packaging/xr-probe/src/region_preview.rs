@@ -117,6 +117,28 @@ impl Patch {
         )
     }
 
+    pub(crate) fn generated_tile([cx, cz]: [i32; 2]) -> Self {
+        let min = [cx * 16, *Y.start(), cz * 16];
+        let size = [16, Y.count(), 16];
+        let mut patch = Self {
+            min,
+            size,
+            cells: vec![AIR; size.iter().product()].into_boxed_slice(),
+        };
+        for x in min[0]..min[0] + 16 {
+            for z in min[2]..min[2] + 16 {
+                let half = crate::preview_generation::surface(x, z);
+                for y in Y {
+                    if let Some(material) = crate::preview_generation::material(x, y, z, half) {
+                        let i = patch.index([x, y, z]).expect("in generated tile");
+                        patch.cells[i] = material;
+                    }
+                }
+            }
+        }
+        patch
+    }
+
     fn from_chunks(
         [ox, oy, oz]: [i32; 3],
         xs: RangeInclusive<i32>,
