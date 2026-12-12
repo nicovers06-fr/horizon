@@ -79,6 +79,11 @@ jobs:
           cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview-zip "${preview}-grid.zip"
           python3 make-preview-sample.py --relief-zip "${preview}-relief.zip"
           cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview-zip "${preview}-relief.zip"
+      - name: Round-trip an editable Anvil copy
+        working-directory: packaging/xr-probe
+        run: |
+          cargo +1.95.0 build --locked --features horizon-mesh-probe
+          ./test-anvil-copy.sh target/debug/horizon-xr-probe
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |

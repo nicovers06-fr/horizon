@@ -736,3 +736,28 @@ No Android control or save change. A device smoke test is still required.
 Use the dedicated `horizon-steam-frame-test` CI artifact for a device handoff.
 It contains the executable, the exact source revision, checksums and a
 [French smoke-test guide](steam-frame-test.md). It is not a store release.
+
+### Editable Anvil copy: storage smoke test (Linux)
+
+This headless milestone prepares an explicitly editable copy of an existing
+supported preview ZIP. It does not write into the ZIP or into a regular
+preview. It does not yet expose in-game editing on Android or OpenXR.
+
+```sh
+cargo build --locked --features horizon-mesh-probe
+./test-anvil-copy.sh target/debug/horizon-xr-probe
+```
+
+The test puts stone into an empty cell, reopens and reads it through the
+same Anvil reader used to draw the scene, removes it, and reopens again.
+It also checks the untouched original hashes, spawn protection and refusal
+to overwrite an existing destination.
+
+`--copy-preview-world INPUT.zip NEW_DIRECTORY` creates the explicit copy;
+`--edit-copy-block COPY_DIRECTORY LOCAL_X LOCAL_Y LOCAL_Z stone|air` performs
+the storage-only edit. `--read-copy-block COPY_DIRECTORY LOCAL_X LOCAL_Y LOCAL_Z`
+checks a local coordinate. The scope is a bounded current-version preview and
+stored block-state sections, not a full Java save. The writer preserves other
+NBT, but this storage probe does not run ticks, derived simulation updates,
+lighting or heightmap maintenance. Do not copy its regions back into a
+production save.

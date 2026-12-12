@@ -296,6 +296,29 @@ impl DiskPreview {
         }))
     }
 
+    pub(crate) fn editable_block(&self, [x, y, z]: [i32; 3]) -> Option<BlockPos> {
+        let (xs, zs) = if let Some([rx, rz]) = self.grid {
+            (-16 * rx..=16 * rx + 15, -16 * rz..=16 * rz + 15)
+        } else if let Some(rows) = self.rows {
+            (X, 16 * (1 - rows)..=*Z.end())
+        } else {
+            (X, Z)
+        };
+        if !xs.contains(&x)
+            || !zs.contains(&z)
+            || !self.height.contains(&y)
+            || y < 0
+            || ((-1..=0).contains(&x) && (-1..=0).contains(&z) && y <= 2)
+        {
+            return None;
+        }
+        let [ox, oy, oz] = self.origin;
+        let y = oy.checked_add(y)?.checked_add(1)?;
+        (-64..=319)
+            .contains(&y)
+            .then_some(BlockPos::new(ox.checked_add(x)?, y, oz.checked_add(z)?))
+    }
+
     pub(crate) fn patch(&self) -> Result<Patch> {
         self.decode(X, Z)?.validate_spawn()
     }

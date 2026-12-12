@@ -32,6 +32,54 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    {
+        use anyhow::{Context, ensure};
+        use std::path::Path;
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.first().is_some_and(|s| s == "--copy-preview-world") {
+            ensure!(
+                args.len() == 3,
+                "usage: --copy-preview-world INPUT.zip NEW_DIRECTORY"
+            );
+            horizon_xr_probe::create_anvil_copy(Path::new(&args[1]), Path::new(&args[2]))?;
+            println!("Horizon XR editable Anvil copy created");
+            return Ok(());
+        }
+        let edit = args.first().is_some_and(|s| s == "--edit-copy-block");
+        let read = args.first().is_some_and(|s| s == "--read-copy-block");
+        if edit || read {
+            ensure!(
+                args.len() == if edit { 6 } else { 5 },
+                "usage: --edit-copy-block DIR X Y Z stone|air, or --read-copy-block DIR X Y Z"
+            );
+            let coord = |i: usize| -> anyhow::Result<i32> {
+                Ok(args[i]
+                    .to_str()
+                    .context("coordinate must be UTF-8")?
+                    .parse()?)
+            };
+            let local = [coord(2)?, coord(3)?, coord(4)?];
+            let dir = Path::new(&args[1]);
+            if read {
+                match horizon_xr_probe::read_anvil_copy(dir, local)? {
+                    None => println!("air"),
+                    Some(3) => println!("stone"),
+                    Some(value) => println!("material {value}"),
+                }
+            } else {
+                let place = match args[5].to_str() {
+                    Some("stone") => true,
+                    Some("air") => false,
+                    _ => anyhow::bail!("expected stone or air"),
+                };
+                horizon_xr_probe::edit_anvil_copy(dir, local, place)?;
+                println!("Horizon XR Anvil block written to copy");
+            }
+            return Ok(());
+        }
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;

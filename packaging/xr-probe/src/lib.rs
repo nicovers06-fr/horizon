@@ -9,6 +9,8 @@ mod android_preview;
 #[cfg(all(feature = "horizon-startup-diagnostics", target_os = "android"))]
 mod android_startup_trace;
 #[cfg(feature = "horizon-mesh-probe")]
+mod anvil_copy;
+#[cfg(feature = "horizon-mesh-probe")]
 mod build_palette;
 #[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sample;
@@ -94,6 +96,24 @@ fn info(message: std::fmt::Arguments<'_>) {
     log::info!("{message}");
     #[cfg(target_os = "linux")]
     eprintln!("{message}");
+}
+
+/// Prepare a new editable storage copy of a supported preview ZIP.
+#[cfg(feature = "horizon-mesh-probe")]
+pub fn create_anvil_copy(zip: &std::path::Path, dest: &std::path::Path) -> Result<()> {
+    anvil_copy::CopyWorld::create(zip, dest)
+}
+
+/// Write one basic block in an explicitly prepared copy (storage smoke test).
+#[cfg(feature = "horizon-mesh-probe")]
+pub fn edit_anvil_copy(dest: &std::path::Path, local: [i32; 3], place: bool) -> Result<()> {
+    anvil_copy::CopyWorld::open(dest)?.edit(local, place)
+}
+
+/// Read one block through the same Anvil reader used by the XR scene.
+#[cfg(feature = "horizon-mesh-probe")]
+pub fn read_anvil_copy(dest: &std::path::Path, local: [i32; 3]) -> Result<Option<u16>> {
+    anvil_copy::CopyWorld::open(dest)?.block(local)
 }
 
 /// Check the exact same preview loader as the XR entry point, without a headset.
