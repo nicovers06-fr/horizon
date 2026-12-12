@@ -109,6 +109,20 @@ impl Cache {
         }
     }
 
+    pub(crate) fn shift_z_window(
+        &mut self,
+        old: std::ops::RangeInclusive<i32>,
+        new: std::ops::RangeInclusive<i32>,
+    ) {
+        let before = (*old.start() >> 4, *old.end() >> 4);
+        let after = (*new.start() >> 4, *new.end() >> 4);
+        self.columns.retain(|&(_, z), _| {
+            (after.0..=after.1).contains(&z)
+                && (z > before.0) == (z > after.0)
+                && (z < before.1) == (z < after.1)
+        });
+    }
+
     pub(crate) fn mesh(
         &mut self,
         xs: std::ops::RangeInclusive<i32>,
@@ -201,6 +215,26 @@ fn emit(out: &mut Vec<TerrainVertex>, face: &ModelQuad, base: [i32; 3], scale: f
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefetch_removes_the_exterior_face_at_the_old_window_edge() {
+        let mut cache = Cache::default();
+        let meshes_boundary = |bytes: Vec<u8>| {
+            let v: &[TerrainVertex] = bytemuck::cast_slice(&bytes);
+            v.chunks_exact(6)
+                .any(|q| q.iter().all(|v| v.pos[2] == -16.))
+        };
+        let old = -16..=-1;
+        let new = -32..=-1;
+        let mesh_for = |cache: &mut Cache, range: std::ops::RangeInclusive<i32>| {
+            cache.mesh(0..=0, 0..=0, range.clone(), 1., |[x, y, z]| {
+                (x == 0 && y == 0 && range.contains(&z)).then_some(3)
+            })
+        };
+        assert!(meshes_boundary(mesh_for(&mut cache, old.clone())));
+        cache.shift_z_window(old, new.clone());
+        assert!(!meshes_boundary(mesh_for(&mut cache, new)));
+    }
+
     #[test]
     fn slab_only_covers_lower_half_of_neighboring_cube_face() {
         let terrain = column(-1..=0, 0..=0, 0..=0, 1., &|[x, y, z]| match (x, y, z) {

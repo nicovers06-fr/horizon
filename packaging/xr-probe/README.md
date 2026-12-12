@@ -315,3 +315,19 @@ does not simulate falling, jumping, crouching or real-world room-scale
 collisions. Only dry bottom/top/double slabs and dry straight lower stairs
 are supported in the small preview catalog. The packaged demo is
 read-only and needs no ADB, separate import, or game assets.
+
+### 0.9.0: Explore beyond the starting courtyard
+
+Install version code 12 over Horizon XR World. Press **B** on the right
+controller, then walk through the opening on the **right side of the
+stone wall**. Follow the center path past several pairs of stone and
+wooden pillars. Turn around and retrace the same path. Press **B** to
+return to the original arena.
+
+The bundled trail contains seven bounded chunk rows. The start shows two
+rows; a background worker decodes neighboring rows from original chunk
+records as you move. At most three rows are active at once. Whole windows
+swap between frames, and the previous terrain remains if decoding fails.
+Returning to the arena or recentering preserves the private save. This
+proves local read-only streaming, not an infinite world, multiplayer, or
+disk streaming of an arbitrary Java save.

@@ -182,3 +182,13 @@ The probe shares that occupancy with the aim ray and grounded movement so
 that low slabs/straight stairs are walkable but a full wall stops motion.
 The arena and its save writer keep their prior behavior. This is a bounded
 proof, not the general Minecraft collision/world simulation.
+
+## XR-03g: Progressive terrain windows (0.9.0)
+
+Nicolas confirmed XR-03f works on the real Quest 3. XR-03g extends the
+bundled Anvil scene behind the courtyard along a bounded corridor. A
+worker decodes requested signed chunk rows into an atomic resident window
+around the observer. The scene keeps at most three active rows and pins
+the launch data separately for recentering. The mesh cache retains
+unaffected rows and rebuilds seams when neighbors change. Render upload
+still combines the resident meshes; there is no unlimited world simulation.

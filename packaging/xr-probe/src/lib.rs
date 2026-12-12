@@ -14,6 +14,8 @@ mod preview_registry;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_shapes;
 #[cfg(feature = "horizon-mesh-probe")]
+mod preview_stream;
+#[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
@@ -323,6 +325,10 @@ pub fn run(
                     pending_recenter.is_some_and(|change| time.as_nanos() >= change.as_nanos());
                 if recenter {
                     pending_recenter = None;
+                    #[cfg(feature = "horizon-mesh-probe")]
+                    if arena.reset_stream() {
+                        pass.set_world_mesh(&arena.mesh());
+                    }
                 }
                 #[cfg(feature = "horizon-mesh-probe")]
                 let recenter = {
@@ -346,6 +352,10 @@ pub fn run(
                 );
                 let tracking = player.transform();
                 let world_head = tracking.transform_point3(midpoint);
+                #[cfg(feature = "horizon-mesh-probe")]
+                if arena.update_stream(world_head) {
+                    pass.set_world_mesh(&arena.mesh());
+                }
                 let aim = hands[1]
                     .aim
                     .or(hands[0].aim)

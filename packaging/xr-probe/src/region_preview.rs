@@ -53,7 +53,7 @@ impl Patch {
             .map_err(|_| anyhow::anyhow!("origin.txt needs X Y Z ground coordinates"))?;
         let mut regions = HashMap::new();
         let dir = world.join("region");
-        Self::from_chunks([ox, oy, oz], |key| {
+        Self::from_chunks([ox, oy, oz], Z, |key| {
             let (cx, cz) = (key.x, key.z);
             let region = (cx >> 5, cz >> 5);
             let file = match regions.entry(region) {
@@ -73,11 +73,11 @@ impl Patch {
                 "external chunk payloads are not supported"
             );
             file.read(key)?.context("missing preview chunk")
-        }).map(Some)
+        }).and_then(Self::validate_spawn).map(Some)
     }
 
-    pub(crate) fn bundled() -> Result<Self> {
-        Self::from_chunks([0, 64, 0], |key| {
+    pub(crate) fn bundled_row(row: i32) -> Result<Self> {
+        Self::from_chunks([0, 64, 0], row * 16..=(row * 16 + 15).min(3), |key| {
             let bytes =
                 bundled_sample::chunk(key.x, key.z).context("missing bundled terrain chunk")?;
             Ok(ChunkRecord {
@@ -90,6 +90,7 @@ impl Patch {
 
     fn from_chunks(
         [ox, oy, oz]: [i32; 3],
+        zs: std::ops::RangeInclusive<i32>,
         mut record: impl FnMut(ChunkPos) -> Result<ChunkRecord>,
     ) -> Result<Self> {
         ensure!(
@@ -101,8 +102,8 @@ impl Patch {
 
         let mut cells = HashMap::new();
         let local = |x: i32, y: i32, z: i32| BlockPos::new(ox + x, oy + y + 1, oz + z);
-        let first = local(*X.start(), *Y.start(), *Z.start());
-        let last = local(*X.end(), *Y.end(), *Z.end());
+        let first = local(*X.start(), *Y.start(), *zs.start());
+        let last = local(*X.end(), *Y.end(), *zs.end());
         for cx in first.chunk().x..=last.chunk().x {
             for cz in first.chunk().z..=last.chunk().z {
                 let key = ChunkPos::new(cx, cz);
@@ -135,7 +136,7 @@ impl Patch {
                     }
                 }
                 for x in X {
-                    for z in Z {
+                    for z in zs.clone() {
                         if local(x, 0, z).chunk() != key {
                             continue;
                         }
@@ -154,7 +155,11 @@ impl Patch {
                 }
             }
         }
-        let patch = Self(cells);
+        Ok(Self(cells))
+    }
+
+    fn validate_spawn(self) -> Result<Self> {
+        let patch = self;
         ensure!(
             patch.get([-1, -1, -1]).is_some()
                 && patch.get([0, -1, -1]).is_some()

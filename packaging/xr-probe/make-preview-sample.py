@@ -38,7 +38,16 @@ def chunk_bytes(cx, cz, version):
         material = 0
         if y == 0:
             material = 1 if (x + z) % 4 else 3
-        if z == -8 and -4 <= x <= 4 and 1 <= y <= (3 if x % 2 == 0 else 2):
+        if cz <= -2:
+            # Distinct repeated trail markers with clear room between them.
+            offset = z % 16
+            if y == 0 and (-1 <= x <= 0 or offset == 8):
+                material = 2 if cz % 2 == 0 else 3
+            if offset == 8 and x in (-4, 4) and 1 <= y <= (2 + abs(cz) % 3):
+                material = 4 if cz % 2 == 0 else 2
+            if offset == 3 and x in (-5, 5) and 1 <= y <= 2:
+                material = 4
+        if z == -8 and -4 <= x <= 4 and x not in (2, 3) and 1 <= y <= (3 if x % 2 == 0 else 2):
             material = 2
         if (x, z) in {(-4, -5), (3, -5)} and 1 <= y <= 4:
             material = 4
@@ -97,7 +106,7 @@ def main():
             output.write("pub(super) fn chunk(x: i32, z: i32) -> Option<&'static [u8]> {\n")
             output.write("    Some(match (x, z) {\n")
             for x in (-1, 0):
-                for z in (-1, 0):
+                for z in range(-6, 1):
                     data = chunk_bytes(x, z, version)
                     output.write(f"        ({x}, {z}) => &[\n")
                     for i in range(0, len(data), 13):

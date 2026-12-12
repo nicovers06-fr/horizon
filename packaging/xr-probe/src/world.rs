@@ -25,6 +25,8 @@ pub(crate) struct Arena {
     mesh_cache: std::cell::RefCell<crate::chunk_mesh::Cache>,
     #[cfg(feature = "horizon-mesh-probe")]
     preview: Option<crate::region_preview::Patch>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    stream: Option<crate::preview_stream::Stream>,
 }
 
 /// Keep the launch scene, including its writer and pending saves, resident.
@@ -39,7 +41,7 @@ pub(crate) struct SampleSwitch {
 impl SampleSwitch {
     pub(crate) fn new() -> anyhow::Result<Self> {
         let alternate = Arena {
-            preview: Some(crate::region_preview::Patch::bundled()?),
+            stream: Some(crate::preview_stream::Stream::new()?),
             ..Arena::default()
         };
         Ok(Self {
@@ -57,6 +59,7 @@ impl SampleSwitch {
             Some(true) if std::mem::take(&mut self.armed) => {
                 std::mem::swap(scene, &mut self.alternate);
                 self.active = !self.active;
+                scene.reset_stream();
                 return true;
             }
             Some(true) => {}
@@ -86,6 +89,8 @@ impl Default for Arena {
             mesh_cache: Default::default(),
             #[cfg(feature = "horizon-mesh-probe")]
             preview: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            stream: None,
         }
     }
 }
@@ -93,7 +98,38 @@ impl Default for Arena {
 impl Arena {
     #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn is_preview(&self) -> bool {
-        self.preview.is_some()
+        self.preview.is_some() || self.stream.is_some()
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn reset_stream(&mut self) -> bool {
+        let Some(stream) = self.stream.as_mut() else {
+            return false;
+        };
+        let old = stream.z_range();
+        stream.reset();
+        let new = stream.z_range();
+        if old == new {
+            return false;
+        }
+        self.mesh_cache.borrow_mut().shift_z_window(old, new);
+        true
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn update_stream(&mut self, head: Vec3) -> bool {
+        let z = ((head.z - ORIGIN.z) / BLOCK).floor() as i32;
+        let Some(stream) = self.stream.as_mut() else {
+            return false;
+        };
+        let old = stream.z_range();
+        if !stream.update(z) {
+            return false;
+        }
+        self.mesh_cache
+            .borrow_mut()
+            .shift_z_window(old, stream.z_range());
+        true
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
@@ -126,14 +162,27 @@ impl Arena {
         }
         #[cfg(feature = "horizon-mesh-probe")]
         {
-            self.mesh_cache
-                .borrow_mut()
-                .mesh(X, Y, Z, BLOCK, |p| self.voxel(p))
+            self.mesh_cache.borrow_mut().mesh(
+                X,
+                Y,
+                self.stream
+                    .as_ref()
+                    .map_or(Z, crate::preview_stream::Stream::z_range),
+                BLOCK,
+                |p| self.voxel(p),
+            )
         }
     }
 
     fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
-        if !X.contains(&x) || !Y.contains(&y) || !Z.contains(&z) {
+        if !X.contains(&x) || !Y.contains(&y) {
+            return None;
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        if let Some(stream) = &self.stream {
+            return stream.get(p);
+        }
+        if !Z.contains(&z) {
             return None;
         }
         #[cfg(not(feature = "horizon-chunk-probe"))]
@@ -188,7 +237,7 @@ impl Arena {
         }
         for x in lo.x..=hi.x {
             #[cfg(feature = "horizon-mesh-probe")]
-            if self.preview.is_some() && (lo.z..=hi.z).any(|z| self.voxel([x, -1, z]).is_none()) {
+            if self.is_preview() && (lo.z..=hi.z).any(|z| self.voxel([x, -1, z]).is_none()) {
                 return false;
             }
             for y in 0..=hi.y.min(*Y.end()) {
@@ -295,7 +344,7 @@ impl Arena {
 
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         #[cfg(feature = "horizon-mesh-probe")]
-        if self.preview.is_some() {
+        if self.is_preview() {
             return false;
         }
         if place {
