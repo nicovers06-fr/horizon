@@ -1,0 +1,9 @@
+{
+  "parent": "horizon_xr:block/cube",
+  "textures": {
+    "top": "#end",
+    "bottom": "#end",
+    "end": "horizon_xr:block/rings",
+    "side": "horizon_xr:block/bark"
+  }
+}

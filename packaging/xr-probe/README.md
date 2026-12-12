@@ -403,3 +403,16 @@ arch that appears past the old side boundary. Walk through it and turn
 back, then quit and reopen normally to check the original arena. The
 imported preview is still read-only and uses the small supported block
 catalog; it is not a full playable Java world.
+
+### 0.12.0: Resolve the first terrain models from assets
+
+Grass and all three oak log axes now use the same JSON model inheritance,
+blockstate binding and model baker as the Horizon client. These bundled
+JSON resources and textures are original preview assets. When a slab or
+stair covers only part of a log face, the visible portion keeps the UVs
+and texture orientation of the full face.
+
+Update in place to version code 16 and press **B** in the arena. Observe
+that the bark grain follows the horizontal beams and the vertical posts,
+and that the exposed ends still show rings. This change does not add
+arbitrary resource-pack support or modify saves or imported worlds.

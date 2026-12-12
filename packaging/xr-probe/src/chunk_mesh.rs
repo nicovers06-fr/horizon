@@ -67,21 +67,6 @@ fn shade(direction: Direction) -> u8 {
     }
 }
 
-fn face_layer(material: u16, face: Direction) -> u16 {
-    use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};
-    use Direction::*;
-    if crate::preview_shapes::is_partial(material) {
-        return 3;
-    }
-    match (material, face) {
-        (0, Up) => 0,
-        (0, _) => 1,
-        (LOG_X, West | East) | (LOG_Y, Down | Up) | (LOG_Z, North | South) => RINGS,
-        (LOG_X | LOG_Y | LOG_Z, _) => BARK,
-        _ => material,
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Cache {
     columns: BTreeMap<(i32, i32), Vec<TerrainVertex>>,
@@ -181,6 +166,8 @@ fn column(
                 let Some(material) = block(base) else {
                     continue;
                 };
+                let model = crate::preview_models::cube(material);
+                let layer = if is_partial(material) { 3 } else { material };
                 let neighbor_is_partial = FACE_STEP
                     .into_iter()
                     .any(|[dx, dy, dz]| block([x + dx, y + dy, z + dz]).is_some_and(is_partial));
@@ -195,16 +182,25 @@ fn column(
                             2 * y + (i >> 2) as i32,
                             2 * z + ((i >> 1) & 1) as i32,
                         ];
-                        for (face, [dx, dy, dz]) in faces.iter().zip(FACE_STEP) {
+                        for (index, (face, [dx, dy, dz])) in faces.iter().zip(FACE_STEP).enumerate()
+                        {
                             if !solid([sub[0] + dx, sub[1] + dy, sub[2] + dz], block) {
-                                emit(&mut out, face, base, scale, material);
+                                let (uv, layer) = model.map_or((face.uv, layer), |cube| {
+                                    let (source, layer) = &cube[index];
+                                    (face.positions.map(|p| sample_uv(source, p)), *layer)
+                                });
+                                emit(&mut out, face, uv, base, scale, layer);
                             }
                         }
                     }
                 } else {
-                    for (face, [dx, dy, dz]) in unit_faces().iter().zip(FACE_STEP) {
+                    for (index, [dx, dy, dz]) in FACE_STEP.into_iter().enumerate() {
                         if block([x + dx, y + dy, z + dz]).is_none() {
-                            emit(&mut out, face, base, scale, material);
+                            let (face, layer) = model.map_or_else(
+                                || (&unit_faces()[index], layer),
+                                |cube| (&cube[index].0, cube[index].1),
+                            );
+                            emit(&mut out, face, face.uv, base, scale, layer);
                         }
                     }
                 }
@@ -214,15 +210,37 @@ fn column(
     out
 }
 
-fn emit(out: &mut Vec<TerrainVertex>, face: &ModelQuad, base: [i32; 3], scale: f32, material: u16) {
-    let layer = face_layer(material, face.facing);
+// Full-cube models span the whole face; sample their affine UVs when an
+// adjacent slab/stair forces us to emit only a face fragment.
+fn sample_uv(quad: &ModelQuad, p: [f32; 3]) -> [f32; 2] {
+    use glam::Vec3;
+    let origin = Vec3::from_array(quad.positions[0]);
+    let offset = Vec3::from_array(p) - origin;
+    let u = Vec3::from_array(quad.positions[1]) - origin;
+    let v = Vec3::from_array(quad.positions[3]) - origin;
+    let s = offset.dot(u) / u.length_squared();
+    let t = offset.dot(v) / v.length_squared();
+    std::array::from_fn(|i| {
+        let start = quad.uv[0][i];
+        (start + s * (quad.uv[1][i] - start) + t * (quad.uv[3][i] - start)).clamp(0., 1.)
+    })
+}
+
+fn emit(
+    out: &mut Vec<TerrainVertex>,
+    face: &ModelQuad,
+    uv: [[f32; 2]; 4],
+    base: [i32; 3],
+    scale: f32,
+    layer: u16,
+) {
     let shade = shade(face.facing);
     let color = u32::from_le_bytes([shade, shade, shade, 255]);
     for i in TRIANGLES {
         let p = std::array::from_fn(|axis| (base[axis] as f32 + face.positions[i][axis]) * scale);
         out.push(TerrainVertex::new(
             p,
-            face.uv[i],
+            uv[i],
             layer | OPAQUE_LAYER,
             color,
             240,
@@ -291,19 +309,64 @@ mod tests {
     #[test]
     fn wood_rings_only_face_the_registered_axis() {
         use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};
-        use Direction::*;
-        assert_eq!(
-            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_X, f)),
-            [RINGS, RINGS, BARK, BARK, BARK, BARK]
-        );
-        assert_eq!(
-            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_Y, f)),
-            [BARK, BARK, RINGS, RINGS, BARK, BARK]
-        );
-        assert_eq!(
-            [West, East, Down, Up, North, South].map(|f| face_layer(LOG_Z, f)),
-            [BARK, BARK, BARK, BARK, RINGS, RINGS]
-        );
+        for (material, axis) in [(LOG_X, 0), (LOG_Y, 1), (LOG_Z, 2)] {
+            let terrain = column(0..=0, 0..=0, 0..=0, 1., &|p| {
+                (p == [0; 3]).then_some(material)
+            });
+            let (mut rings, mut bark) = (0, 0);
+            for quad in terrain.chunks_exact(6) {
+                match quad[0].layer {
+                    layer if layer == OPAQUE_LAYER | RINGS => {
+                        assert!(quad.iter().all(|v| v.pos[axis] == quad[0].pos[axis]));
+                        rings += 1;
+                    }
+                    layer if layer == OPAQUE_LAYER | BARK => {
+                        let parallel = quad
+                            .iter()
+                            .find(|v| {
+                                (v.pos[axis] - quad[0].pos[axis]).abs() > 0.9
+                                    && (0..3)
+                                        .filter(|i| *i != axis)
+                                        .all(|i| (v.pos[i] - quad[0].pos[i]).abs() < 0.001)
+                            })
+                            .expect("bark has an edge along the log axis");
+                        assert_eq!(parallel.uv[0], quad[0].uv[0]);
+                        assert_ne!(parallel.uv[1], quad[0].uv[1]);
+                        bark += 1;
+                    }
+                    other => panic!("unexpected material layer {other}"),
+                }
+            }
+            assert_eq!((rings, bark), (2, 4));
+        }
+    }
+
+    #[test]
+    fn clipped_log_keeps_uvs_from_the_full_rotated_face() {
+        use crate::preview_registry::LOG_Z;
+        let terrain = |slab| {
+            column(0..=1, 0..=0, 0..=0, 1., &|p| match p {
+                [0, 0, 0] => Some(LOG_Z),
+                [1, 0, 0] if slab => Some(crate::preview_shapes::SLAB_BOTTOM),
+                _ => None,
+            })
+        };
+        let open = terrain(false);
+        let clipped = terrain(true);
+        let east = |v: &&TerrainVertex| {
+            v.pos[0] == 1.
+                && v.pos[1] == 1.
+                && v.pos[2] == 1.
+                && v.layer == OPAQUE_LAYER | crate::preview_registry::BARK
+                && v.color == 0xffb0b0b0
+        };
+        let original = open.iter().find(east).unwrap();
+        let fragment = clipped.iter().find(east).unwrap();
+        assert_eq!(original.uv, fragment.uv);
+        assert!(clipped.iter().any(|v| v.pos == [1., 0.5, 0.5]
+            && v.layer == original.layer
+            && v.color == original.color
+            && v.uv == [16384, 16384]));
     }
 
     #[test]

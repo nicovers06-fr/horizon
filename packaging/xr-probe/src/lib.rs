@@ -12,6 +12,8 @@ mod chunks;
 mod interop;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
+mod preview_models;
+#[cfg(feature = "horizon-mesh-probe")]
 mod preview_registry;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_shapes;
