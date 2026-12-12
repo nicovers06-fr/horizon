@@ -32,11 +32,14 @@ manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
 if [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-mesh-probe)
+  if [[ ${XR_STARTUP_DIAGNOSTICS:-0} == 1 ]]; then
+    args+=(--features horizon-startup-diagnostics)
+  fi
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
       -e 's/Horizon XR Probe/Horizon XR World/' \
-      -e 's/versionCode="1"/versionCode="36"/' \
-      -e 's/versionName="0.1.0"/versionName="0.25.1"/' \
+      -e 's/versionCode="1"/versionCode="37"/' \
+      -e 's/versionName="0.1.0"/versionName="0.25.2"/' \
       -e '/android.hardware.vr.headtracking/s/android:required="true"/android:required="false"/' \
       -e 's/android:launchMode="singleTask"/android:launchMode="standard"/' \
       -e "/<\/intent-filter>/r $root/android/AndroidManifest-preview.xml" \

@@ -19,6 +19,8 @@ horizon-world-probe = ["horizon-terrain-probe"]
 horizon-chunk-probe = ["horizon-world-probe", "dep:horizon-world", "dep:horizon-core", "dep:rustix"]
 horizon-mesh-probe = ["horizon-chunk-probe", "dep:horizon-assets", "dep:bytemuck", "dep:zip", "dep:getrandom", "dep:jni", "dep:raw-window-handle"]
 
+horizon-startup-diagnostics = ["horizon-mesh-probe"]
+
 # Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
 [patch.crates-io]
 wgpu-hal = { path = "../../third_party/wgpu-hal" }

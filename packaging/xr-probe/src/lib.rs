@@ -4,6 +4,8 @@
 mod android_flat;
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
 mod android_preview;
+#[cfg(all(feature = "horizon-startup-diagnostics", target_os = "android"))]
+mod android_startup_trace;
 #[cfg(feature = "horizon-mesh-probe")]
 mod build_palette;
 #[cfg(feature = "horizon-mesh-probe")]
@@ -47,6 +49,11 @@ mod preview_zip;
 mod private_save;
 #[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
+#[cfg(any(
+    test,
+    all(feature = "horizon-startup-diagnostics", target_os = "android")
+))]
+mod startup_trace;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
 #[cfg(feature = "horizon-mesh-probe")]
@@ -143,16 +150,39 @@ impl Startup {
 /// Runs a native OpenXR session; the host checks its lifecycle between frames.
 pub fn run(
     platform: &Platform,
+    stop: impl FnMut() -> bool,
+    #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
+) -> Result<()> {
+    run_traced(
+        platform,
+        stop,
+        #[cfg(feature = "horizon-chunk-probe")]
+        save,
+        #[cfg(feature = "horizon-mesh-probe")]
+        preview,
+        #[cfg(feature = "horizon-mesh-probe")]
+        import_failed,
+        |_| {},
+    )
+}
+
+fn run_traced(
+    platform: &Platform,
     mut stop: impl FnMut() -> bool,
     #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
     #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
     #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
+    mut trace: impl FnMut(&'static str),
 ) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     if stop() {
         return Ok(());
     }
+    trace("OpenXR: loader");
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
+    trace("OpenXR: enumerate extensions");
     let available = entry
         .enumerate_extensions()
         .context("enumerate OpenXR extensions; check the active headset runtime")?;
@@ -171,6 +201,7 @@ pub fn run(
         );
         extensions.khr_android_create_instance = true;
     }
+    trace("OpenXR: create instance");
     let instance = entry.create_instance(
         &xr::ApplicationInfo {
             application_name: "Horizon XR Probe",
@@ -183,6 +214,7 @@ pub fn run(
         &[],
         platform,
     )?;
+    trace("OpenXR: discover headset and view configuration");
     let props = instance.properties()?;
     info(format_args!(
         "OpenXR runtime: {} {}",
@@ -202,16 +234,21 @@ pub fn run(
         views.len() == 2,
         "expected exactly two primary stereo views"
     );
+    trace("Vulkan: initialize graphics");
     let graphics = Graphics::new(&instance, system).context("initialize OpenXR Vulkan graphics")?;
     // SAFETY: Graphics selected this device/queue through OpenXR and outlives the session.
+    trace("OpenXR: create session");
     let (session, mut wait, mut stream) =
         unsafe { instance.create_session::<xr::Vulkan>(system, &graphics.binding()) }
             .context("create OpenXR session")?;
+    trace("OpenXR: tracking space and controller bindings");
     let local =
         session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
     let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
+    trace("Vulkan: select swapchain format and create render pass");
     let format = select_format(&session.enumerate_swapchain_formats()?)?;
     let pass = Pass::new(&graphics, format)?;
+    trace("World: load terrain and inventory");
     #[cfg(feature = "horizon-world-probe")]
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
@@ -276,6 +313,7 @@ pub fn run(
     info(format_args!(
         "XR-02: Horizon world lines on OpenXR Vulkan queue"
     ));
+    trace("OpenXR: create both eye swapchains");
     let [left, right] = [
         Eye::new(&session, &pass, views[0], format)?,
         Eye::new(&session, &pass, views[1], format)?,
@@ -303,6 +341,7 @@ pub fn run(
     let mut frame_count: u64 = 0;
     let first_frame = std::time::Instant::now();
     let mut startup = Startup::Session;
+    trace("OpenXR: wait for session READY");
     loop {
         while let Some(event) = instance.poll_event(&mut events)? {
             match event {
@@ -327,6 +366,9 @@ pub fn run(
                     }
                     match state {
                         xr::SessionState::READY if !running => {
+                            if frame_count == 0 {
+                                trace("OpenXR: xrBeginSession");
+                            }
                             session
                                 .begin(STEREO)
                                 .context("begin OpenXR stereo session")?;
@@ -377,10 +419,19 @@ pub fn run(
             std::thread::sleep(Duration::from_millis(32));
             continue;
         }
+        if frame_count == 0 {
+            trace("OpenXR: xrWaitFrame");
+        }
         let state = wait.wait().context("wait for OpenXR frame")?;
+        if frame_count == 0 {
+            trace("OpenXR: xrBeginFrame");
+        }
         stream.begin().context("begin OpenXR frame")?;
         let time = state.predicted_display_time;
         if !state.should_render {
+            if frame_count == 0 {
+                trace("OpenXR: no visible frame requested yet");
+            }
             #[cfg(feature = "horizon-mesh-probe")]
             {
                 inventory_edge.update(None);
@@ -397,6 +448,9 @@ pub fn run(
             startup = Startup::Tracking;
         }
         let rendered = (|| -> Result<Option<Vec<xr::View>>> {
+            if frame_count == 0 {
+                trace("OpenXR: xrLocateViews");
+            }
             let (flags, eyes_now) = session.locate_views(STEREO, time, &local)?;
             if !flags.contains(
                 xr::ViewStateFlags::POSITION_VALID | xr::ViewStateFlags::ORIENTATION_VALID,
@@ -679,8 +733,11 @@ pub fn run(
                         color: [0.83, 0.16, 0.65, 1.],
                     });
                 }
+                let first_frame_trace: Option<&mut dyn FnMut(&'static str)> =
+                    (frame_count == 0).then_some(&mut trace);
                 eye.draw(
                     &pass,
+                    first_frame_trace,
                     vp,
                     &cubes,
                     #[cfg(feature = "horizon-render-probe")]
@@ -700,9 +757,15 @@ pub fn run(
                 let layer = xr::CompositionLayerProjection::new()
                     .space(&local)
                     .views(&layers);
+                if frame_count == 0 {
+                    trace("OpenXR: submit first stereo frame");
+                }
                 stream
                     .end(time, blend, &[&layer])
                     .context("submit OpenXR stereo frame")?;
+                if frame_count == 0 {
+                    trace("OpenXR: first stereo frame accepted");
+                }
                 startup = Startup::Complete;
                 frame_count += 1;
                 if frame_count == 1 || frame_count.is_multiple_of(900) {
@@ -797,9 +860,11 @@ impl<'a> Eye<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw(
         &mut self,
         pass: &Pass<'_>,
+        mut trace: Option<&mut dyn FnMut(&'static str)>,
         vp: Mat4,
         cubes: &[Cube],
         #[cfg(feature = "horizon-render-probe")] eye_origin: Vec3,
@@ -809,8 +874,17 @@ impl<'a> Eye<'a> {
             &inventory::Inventory,
         )>,
     ) -> Result<()> {
+        if let Some(trace) = &mut trace {
+            trace("OpenXR: xrAcquireSwapchainImage");
+        }
         let i = self.chain.acquire_image()? as usize;
+        if let Some(trace) = &mut trace {
+            trace("OpenXR: xrWaitSwapchainImage");
+        }
         self.chain.wait_image(xr::Duration::INFINITE)?;
+        if let Some(trace) = &mut trace {
+            trace("Vulkan: render and copy eye image");
+        }
         #[cfg(not(feature = "horizon-render-probe"))]
         let result = self
             .targets
@@ -835,6 +909,9 @@ impl<'a> Eye<'a> {
                     inventory,
                 )
             });
+        if let Some(trace) = trace {
+            trace("OpenXR: xrReleaseSwapchainImage");
+        }
         let released = self.chain.release_image();
         result?;
         released?;
@@ -1121,6 +1198,18 @@ fn android_main(app: android_activity::AndroidApp) {
             .with_tag("HorizonXR")
             .with_max_level(log::LevelFilter::Info),
     );
+    #[cfg(feature = "horizon-startup-diagnostics")]
+    let mut report = android_startup_trace::open(&app);
+    let mut trace = |_stage: &'static str| {
+        #[cfg(feature = "horizon-startup-diagnostics")]
+        if let Some(writer) = &mut report
+            && let Err(error) = writer.mark(_stage)
+        {
+            log::warn!("Horizon startup trace write failed: {error}");
+            report = None;
+        }
+    };
+    trace("Android: native entry");
     // SAFETY: android-activity owns both handles for the duration of android_main.
     let platform = unsafe {
         xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
@@ -1156,29 +1245,34 @@ fn android_main(app: android_activity::AndroidApp) {
                     .map(|dir| dir.join("horizon-xr-preview"))
             }
         });
+    trace("Android: detect headset or phone");
     #[cfg(feature = "horizon-mesh-probe")]
     match android_flat::is_headset(&app) {
         Ok(false) => {
+            trace("Android: selected phone renderer");
             if let Err(error) = android_flat::run(&app, save, preview) {
                 log::error!("Horizon Android 3D: {error:#}");
                 android_flat::finish(&app);
             }
             return;
         }
-        Ok(true) => {}
+        Ok(true) => trace("Android: selected headset renderer"),
         Err(error) => {
             // Preserve the headset path when the platform check itself fails.
             log::warn!("Horizon form-factor detection unavailable: {error:#}");
+            trace("Android: headset detection failed, trying OpenXR");
         }
     }
     // NativeActivity starts this thread in onCreate, not onResume. Process
     // Android lifecycle before talking to the immersive runtime; don't require
     // a flat Android window or Android focus for a compositor-owned surface.
+    trace("Android: wait for activity resume");
     let mut resumed = false;
     let resume_deadline = std::time::Instant::now() + FIRST_FRAME_TIMEOUT;
     while !resumed && !destroyed {
         let remaining = resume_deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
+            trace("XR00: activity resume timed out");
             log::error!("XR00: Android activity did not resume");
             #[cfg(feature = "horizon-mesh-probe")]
             {
@@ -1197,7 +1291,7 @@ fn android_main(app: android_activity::AndroidApp) {
     if destroyed {
         return;
     }
-    let result = run(
+    let result = run_traced(
         &platform,
         || {
             app.poll_events(Some(Duration::ZERO), |event| {
@@ -1213,6 +1307,7 @@ fn android_main(app: android_activity::AndroidApp) {
         preview,
         #[cfg(feature = "horizon-mesh-probe")]
         import_failed,
+        &mut trace,
     );
     if let Err(error) = result {
         log::error!("{error:#}");

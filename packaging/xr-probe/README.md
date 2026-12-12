@@ -653,3 +653,14 @@ interrupt a driver call that never returns. An already-running session
 can still pause and resume without triggering the startup timeout.
 
 This change leaves the Android phone path and save formats unchanged.
+
+### 0.25.2: Startup diagnostics without ADB
+
+For the Android mesh debug APK, build with `XR_STARTUP_DIAGNOSTICS=1` to
+create a local `Horizon-XR-demarrage-*.txt` report in Downloads. The first
+line records the current step *before* entering native OpenXR/Vulkan calls,
+and the remaining lines list the first visit to each step. Recording stops
+after the first stereo frame is submitted, or immediately after selecting the
+flat renderer. The file contains no world data and is not transmitted.
+If the file is absent, native entry or Downloads publication may not have
+happened. The normal APK does not create reports.
