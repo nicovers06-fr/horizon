@@ -98,16 +98,23 @@ impl Patch {
             .transpose()
     }
 
-    pub(crate) fn bundled_row(row: i32) -> Result<Self> {
-        Self::from_chunks([0, 64, 0], X, Y, row * 16..=(row * 16 + 15).min(3), |key| {
-            let bytes =
-                bundled_sample::chunk(key.x, key.z).context("missing bundled terrain chunk")?;
-            Ok(ChunkRecord {
-                compression: Compression::Zlib,
-                compressed: bytes.to_vec(),
-                timestamp: 0,
-            })
-        })
+    pub(crate) fn bundled_tile([x, z]: [i32; 2]) -> Result<Self> {
+        Self::from_chunks(
+            [0, 64, 0],
+            x * 16..=x * 16 + 15,
+            Y,
+            z * 16..=z * 16 + 15,
+            |key| {
+                let bytes = bundled_sample::chunk(key.x, key.z)
+                    .or_else(|| crate::bundled_sides::chunk(key.x, key.z))
+                    .context("missing bundled terrain chunk")?;
+                Ok(ChunkRecord {
+                    compression: Compression::Zlib,
+                    compressed: bytes.to_vec(),
+                    timestamp: 0,
+                })
+            },
+        )
     }
 
     fn from_chunks(

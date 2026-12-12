@@ -24,7 +24,7 @@ type Reply = (Vec<Tile>, Result<Tiles>);
 #[derive(Clone, Copy)]
 enum Extent {
     Strip { first: i32 },
-    Grid { radius: Tile },
+    Grid { x_bounds: Tile, z_bounds: Tile },
 }
 
 impl Extent {
@@ -47,8 +47,11 @@ impl Extent {
         };
         match self {
             Self::Strip { first } => near(z, first, LAST).map(|z| [0, z]).collect(),
-            Self::Grid { radius: [rx, rz] } => near(x, -rx, rx)
-                .flat_map(|x| near(z, -rz, rz).map(move |z| [x, z]))
+            Self::Grid {
+                x_bounds: [xmin, xmax],
+                z_bounds: [zmin, zmax],
+            } => near(x, xmin, xmax)
+                .flat_map(|x| near(z, zmin, zmax).map(move |z| [x, z]))
                 .collect(),
         }
     }
@@ -78,9 +81,13 @@ pub(crate) struct Stream {
 
 impl Stream {
     pub(crate) fn new() -> Result<Self> {
-        Self::with_loader(Extent::Strip { first: FIRST }, |[_, z]| {
-            Patch::bundled_row(z)
-        })
+        Self::with_loader(
+            Extent::Grid {
+                x_bounds: [-2, 2],
+                z_bounds: [FIRST, LAST],
+            },
+            Patch::bundled_tile,
+        )
     }
 
     pub(crate) fn disk(source: DiskPreview, rows: i32) -> Result<Self> {
@@ -90,7 +97,14 @@ impl Stream {
     }
 
     pub(crate) fn grid(source: DiskPreview, radius: Tile) -> Result<Self> {
-        Self::with_loader(Extent::Grid { radius }, move |tile| source.tile(tile))
+        let [rx, rz] = radius;
+        Self::with_loader(
+            Extent::Grid {
+                x_bounds: [-rx, rx],
+                z_bounds: [-rz, rz],
+            },
+            move |tile| source.tile(tile),
+        )
     }
 
     fn with_loader(
@@ -256,11 +270,11 @@ impl Drop for Stream {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn publish_worker_reply(stream: &mut Stream, x: i32, z: i32) -> bool {
+    pub(crate) fn publish_worker_reply(stream: &mut Stream, x: i32, z: i32) -> bool {
         assert!(!stream.update(x, z), "do not publish an incomplete window");
         // Wait without sleeps for the worker result, then put it back through
         // the same publication path the frame loop uses.
@@ -344,22 +358,30 @@ mod tests {
     }
 
     #[test]
-    fn prefetches_and_releases_rows_while_preserving_the_spawn() {
+    fn bundled_map_prefetches_in_both_directions_and_preserves_spawn() {
         let mut stream = Stream::new().unwrap();
-        assert_eq!(stream.z_range(), -16..=3);
-        assert_eq!(stream.get([0, -1, -22]), None);
-        load(&mut stream, -8);
-        assert_eq!(stream.z_range(), -32..=3);
-        assert!(stream.get([0, -1, -22]).is_some());
+        assert_eq!(stream.z_range(), -16..=15);
+        assert!(stream.get([20, 3, 4]).is_none());
+        assert!(stream.get([-20, 2, 4]).is_none());
+        assert!(publish_worker_reply(&mut stream, 0, 0));
+        assert_eq!(stream.get([20, 3, 4]), Some(3));
+        assert!(stream.get([33, 3, 4]).is_none());
+        assert!(publish_worker_reply(&mut stream, 17, 0));
+        assert_eq!(stream.get([33, 3, 4]), Some(3));
+        stream.reset();
+        assert!(publish_worker_reply(&mut stream, -4, 0));
+        assert_eq!(
+            stream.get([-20, 2, 4]),
+            Some(crate::preview_registry::LOG_Y)
+        );
         load(&mut stream, -22);
         assert_eq!(stream.z_range(), -48..=-1);
         load(&mut stream, -40);
         assert_eq!(stream.z_range(), -64..=-17);
-        assert_eq!(stream.get([0, -1, -6]), None);
-        assert!(stream.get([0, -1, -50]).is_some());
-        assert_eq!(stream.visible.len(), 3);
+        assert!(stream.get([0, -1, -6]).is_none());
+        assert_eq!(stream.visible.len(), 9);
         stream.reset();
-        assert_eq!(stream.z_range(), -16..=3);
+        assert_eq!(stream.z_range(), -16..=15);
         assert!(stream.get([0, -1, 0]).is_some());
     }
 }

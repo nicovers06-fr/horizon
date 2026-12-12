@@ -40,7 +40,7 @@ pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
             return Ok(None);
         }
         let action: JString = env.cast_local::<JString>(action)?;
-        let uri = match action.try_to_string(env)?.as_str() {
+        let mut uri = match action.try_to_string(env)?.as_str() {
             "android.intent.action.VIEW" => env
                 .call_method(
                     &intent,
@@ -61,6 +61,38 @@ pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
             }
             _ => return Ok(None),
         };
+        if uri.is_null() {
+            let clip = env
+                .call_method(
+                    &intent,
+                    jni_str!("getClipData"),
+                    jni_sig!("()Landroid/content/ClipData;"),
+                    &[],
+                )?
+                .l()?;
+            if !clip.is_null() {
+                let count = env
+                    .call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?
+                    .i()?;
+                ensure!(count == 1, "expected exactly one shared preview");
+                let item = env
+                    .call_method(
+                        &clip,
+                        jni_str!("getItemAt"),
+                        jni_sig!("(I)Landroid/content/ClipData$Item;"),
+                        &[JValue::Int(0)],
+                    )?
+                    .l()?;
+                uri = env
+                    .call_method(
+                        &item,
+                        jni_str!("getUri"),
+                        jni_sig!("()Landroid/net/Uri;"),
+                        &[],
+                    )?
+                    .l()?;
+            }
+        }
         ensure!(
             !uri.is_null() && env.is_instance_of(&uri, jni_str!("android/net/Uri"))?,
             "no shared file"
@@ -74,13 +106,12 @@ pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
             )?
             .l()?;
         let scheme: JString = env.cast_local::<JString>(scheme)?;
-        let flags = env
-            .call_method(&intent, jni_str!("getFlags"), jni_sig!("()I"), &[])?
-            .i()?;
         ensure!(
-            scheme.try_to_string(env)? == "content" && flags & 1 != 0,
-            "missing temporary content read grant"
+            scheme.try_to_string(env)? == "content",
+            "expected a shared content URI"
         );
+        // The resolver enforces the OS read grant, including ClipData grants
+        // and grants installed by the file manager outside Intent flags.
 
         let cache = env
             .call_method(
@@ -130,4 +161,53 @@ pub(crate) fn import(app: &AndroidApp) -> Result<Option<TempPreview>> {
     input
         .map(|(file, path)| TempPreview::load(file, &path))
         .transpose()
+}
+
+/// Report the actual result of the Android share handoff, not just app launch.
+pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
+    let dimensions = preview.and_then(|map| {
+        crate::region_preview::DiskPreview::open(map.path())
+            .ok()
+            .flatten()
+    });
+    let layout = dimensions
+        .as_ref()
+        .map(|map| (map.grid.is_some(), map.rows.is_some()));
+    let owned = app.clone();
+    app.run_on_java_main_thread(Box::new(move || {
+        let show = || -> Result<()> {
+            JavaVM::singleton()?.attach_current_thread_for_scope(|env| -> Result<()> {
+                let raw = owned.activity_as_ptr().cast();
+                // SAFETY: NativeActivity owns this reference while the callback is queued.
+                let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+                let locale = env.call_static_method(
+                    jni_str!("java/util/Locale"), jni_str!("getDefault"),
+                    jni_sig!("()Ljava/util/Locale;"), &[],
+                )?.l()?;
+                let lang = env.call_method(&locale, jni_str!("getLanguage"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+                let lang: JString = env.cast_local::<JString>(lang)?;
+                let french = lang.try_to_string(env)? == "fr";
+                let text = env.new_string(match (french, layout) {
+                    (true, Some((true, _))) => "Carte importée · chargement sur deux axes",
+                    (true, Some((false, true))) => "Carte en bande importée · longueur uniquement",
+                    (true, Some((false, false))) => "Petit aperçu fixe importé",
+                    (true, None) => "ZIP non ouvert · retour à l’arène",
+                    (false, Some((true, _))) => "Map imported · two-axis streaming",
+                    (false, Some((false, true))) => "Strip map imported · length only",
+                    (false, Some((false, false))) => "Small static preview imported",
+                    (false, None) => "ZIP could not be opened · showing arena",
+                })?;
+                let toast = env.call_static_method(
+                    jni_str!("android/widget/Toast"), jni_str!("makeText"),
+                    jni_sig!("(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;"),
+                    &[JValue::Object(activity.as_ref()), JValue::Object(text.as_ref()), JValue::Int(1)],
+                )?.l()?;
+                env.call_method(&toast, jni_str!("show"), jni_sig!("()V"), &[])?;
+                Ok(())
+            })
+        };
+        if let Err(error) = show() {
+            log::warn!("Could not display preview import status: {error:#}");
+        }
+    }));
 }

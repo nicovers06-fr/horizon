@@ -568,6 +568,68 @@ mod tests {
     use super::*;
     #[cfg(feature = "horizon-mesh-probe")]
     #[test]
+    fn lateral_stick_crosses_a_tile_seam_and_reaches_the_second_arch() {
+        use crate::preview_stream::tests::publish_worker_reply;
+        for side in [-1, 1] {
+            let mut scene = Arena::default();
+            let mut sample = SampleSwitch::new().unwrap();
+            sample.update(Some(false), &mut scene);
+            assert!(sample.update(Some(true), &mut scene));
+            assert!(publish_worker_reply(
+                scene.stream.as_mut().unwrap(),
+                side * 4,
+                0
+            ));
+            let mut player = Player::default();
+            let input = [Vec2::X * side as f32, Vec2::ZERO];
+            for i in 0..270 {
+                player.tick(
+                    &scene,
+                    Vec3::ZERO,
+                    Vec3::NEG_Z,
+                    input,
+                    i * 30_000_000,
+                    false,
+                );
+            }
+            let at = player.transform().transform_point3(Vec3::ZERO);
+            let block = (at.x / BLOCK).floor() as i32;
+            assert!(block.abs() >= 16, "{at:?}");
+            if side > 0 {
+                assert!(publish_worker_reply(
+                    scene.stream.as_mut().unwrap(),
+                    block,
+                    0
+                ));
+                assert_eq!(scene.voxel([33, 3, 4]), Some(3));
+            } else {
+                assert_eq!(
+                    scene.voxel([-29, 2, 4]),
+                    Some(crate::preview_registry::LOG_Y)
+                );
+            }
+            let last_column = if side > 0 { 33 } else { -29 };
+            for i in 270..545 {
+                player.tick(
+                    &scene,
+                    Vec3::ZERO,
+                    Vec3::NEG_Z,
+                    input,
+                    i * 30_000_000,
+                    false,
+                );
+            }
+            let at = player.transform().transform_point3(Vec3::ZERO);
+            assert!(
+                at.x * side as f32 > (last_column as f32 + 0.5).abs() * BLOCK,
+                "{at:?}"
+            );
+            assert!(at.z.abs() < 0.001, "{at:?}");
+        }
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
     fn sample_button_is_edge_triggered_preserves_arena_and_never_edits_preview() {
         let mut scene = Arena::default();
         let mut sample = SampleSwitch::new().unwrap();

@@ -465,3 +465,16 @@ Keep shared gameplay compatible with Android touch phones, Meta Quest 3
 and PICO 4 (native Android OpenXR), and Steam Frame (native Linux ARM64
 OpenXR). A successful build or a pass on one device does not validate
 the other devices.
+
+### 0.14.1: Verify sideways streaming without importing a ZIP
+
+The built-in terrain now streams a five-tile-wide grid while keeping its
+original trail. On the phone tap the mountain icon (on a headset press B).
+From spawn move the left stick directly right or left without touching the
+look stick. The stone arches are on the right, and the wooden ones are on
+the left. A second arch lies beyond the first on each side.
+
+Android also accepts a shared content URI provided via ClipData. An import
+now reports whether the read-only map opened or the app returned to the
+arena. Android still enforces read permissions, and archive validation is
+unchanged. Old deliberately narrow imports remain narrow.

@@ -7,6 +7,8 @@ mod android_preview;
 #[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sample;
 #[cfg(feature = "horizon-mesh-probe")]
+mod bundled_sides;
+#[cfg(feature = "horizon-mesh-probe")]
 mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
@@ -877,9 +879,15 @@ fn android_main(app: android_activity::AndroidApp) {
         .map(|dir| dir.join("horizon-xr-world").join("region"));
     #[cfg(feature = "horizon-mesh-probe")]
     let (imported, import_failed) = match android_preview::import(&app) {
-        Ok(preview) => (preview, false),
+        Ok(preview) => {
+            if preview.is_some() {
+                android_preview::notice(&app, preview.as_ref());
+            }
+            (preview, false)
+        }
         Err(error) => {
             log::warn!("Horizon preview import refused: {error:#}");
+            android_preview::notice(&app, None);
             (None, true)
         }
     };
