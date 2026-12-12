@@ -73,8 +73,14 @@ jobs:
         working-directory: packaging/xr-probe
         run: |
           set -o pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers
+          # Lavapipe and validation layers come from signed Ubuntu archives.
+          # Unrelated vendor feeds on the hosted runner must not gate this job.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          [[ -r "$ubuntu_sources" ]] || ubuntu_sources=/etc/apt/sources.list
+          test -r "$ubuntu_sources"
+          apt_opts=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
           test -f "$VK_DRIVER_FILES"
           export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation

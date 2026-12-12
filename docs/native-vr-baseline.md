@@ -192,3 +192,13 @@ around the observer. The scene keeps at most three active rows and pins
 the launch data separately for recentering. The mesh cache retains
 unaffected rows and rebuilds seams when neighbors change. Render upload
 still combines the resident meshes; there is no unlimited world simulation.
+
+### XR-03g: Selection outline correction (0.9.1)
+
+Quest 3 confirmed the 0.9.0 terrain transitions and revealed a progressive
+offset of the wireframe on distant pillars. The shared line shader scales
+positions slightly towards its origin, which is supposed to be the eye,
+not world zero. Fix XR's input rather than modifying the desktop shader:
+subtract the eye from line endpoints and use the matching relative view
+matrix. The software stereo test repeats the same physical camera/scene
+arrangement after a large world translation and compares the mask position.

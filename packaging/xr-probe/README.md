@@ -331,3 +331,15 @@ swap between frames, and the previous terrain remains if decoding fails.
 Returning to the arena or recentering preserves the private save. This
 proves local read-only streaming, not an infinite world, multiplayer, or
 disk streaming of an arbitrary Java save.
+
+### 0.9.1: Keep the block outline aligned after walking
+
+On Quest 3, the 0.9.0 sample's yellow selection outline could shift away
+from the selected block as the player moved from the start. The shared
+Horizon line shader expects eye-relative positions for its depth bias.
+XR now submits the outline in that coordinate system independently for
+each eye; the aim ray, terrain positions, and save data are unchanged.
+
+Install version code 13 in place. Press **B**, pass through the opening
+to the right of the wall, and aim at a pillar beyond the courtyard.
+The outline should keep following a full block's edges as you move.

@@ -35,8 +35,8 @@ if [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
       -e 's/Horizon XR Probe/Horizon XR World/' \
-      -e 's/versionCode="1"/versionCode="12"/' \
-      -e 's/versionName="0.1.0"/versionName="0.9.0"/' "$root/android/AndroidManifest.xml" > "$manifest"
+      -e 's/versionCode="1"/versionCode="13"/' \
+      -e 's/versionName="0.1.0"/versionName="0.9.1"/' "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-mesh-debug.apk
 elif [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-chunk-probe)

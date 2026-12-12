@@ -440,8 +440,10 @@ pub fn run(
                     &pass,
                     vp,
                     &cubes,
+                    #[cfg(feature = "horizon-render-probe")]
+                    eye_pose.w_axis.truncate(),
                     #[cfg(feature = "horizon-terrain-probe")]
-                    (eye_pose.w_axis.truncate(), center),
+                    center,
                 )?;
             }
             Ok(Some(eyes_now))
@@ -552,7 +554,8 @@ impl<'a> Eye<'a> {
         pass: &Pass<'_>,
         vp: Mat4,
         cubes: &[Cube],
-        #[cfg(feature = "horizon-terrain-probe")] terrain_view: (Vec3, Vec3),
+        #[cfg(feature = "horizon-render-probe")] eye_origin: Vec3,
+        #[cfg(feature = "horizon-terrain-probe")] terrain_anchor: Vec3,
     ) -> Result<()> {
         let i = self.chain.acquire_image()? as usize;
         self.chain.wait_image(xr::Duration::INFINITE)?;
@@ -573,8 +576,9 @@ impl<'a> Eye<'a> {
                     *image,
                     vp,
                     cubes,
+                    eye_origin,
                     #[cfg(feature = "horizon-terrain-probe")]
-                    Some(terrain_view),
+                    Some(terrain_anchor),
                 )
             });
         let released = self.chain.release_image();

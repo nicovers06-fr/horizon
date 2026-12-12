@@ -299,7 +299,8 @@ impl<'a> Pass<'a> {
         destination: u64,
         vk_vp: Mat4,
         cubes: &[Cube],
-        #[cfg(feature = "horizon-terrain-probe")] terrain_view: Option<(Vec3, Vec3)>,
+        eye_origin: Vec3,
+        #[cfg(feature = "horizon-terrain-probe")] terrain_anchor: Option<Vec3>,
     ) -> Result<()> {
         ensure!(cubes.len() <= 6, "too many diagnostic cubes");
         let queue = &self.gpu.queue;
@@ -310,9 +311,13 @@ impl<'a> Pass<'a> {
         #[cfg(feature = "horizon-terrain-probe")]
         let vp = crate::terrain::reverse(vp);
         #[cfg(feature = "horizon-terrain-probe")]
-        if let Some((eye, anchor)) = terrain_view {
-            self.terrain.stage(queue, vp, eye, anchor);
+        if let Some(anchor) = terrain_anchor {
+            self.terrain.stage(queue, vp, eye_origin, anchor);
         }
+        // Horizon's line shader slightly shrinks endpoints toward the eye
+        // to avoid depth fighting. Its contract is eye-relative coordinates;
+        // scaling absolute world positions instead drifts toward world zero.
+        let line_vp = vp * Mat4::from_translation(eye_origin);
         let clear = wgpu::Color {
             r: 0.02,
             g: 0.035,
@@ -320,7 +325,7 @@ impl<'a> Pass<'a> {
             a: 1.0,
         };
         #[cfg(feature = "horizon-terrain-probe")]
-        let clear = if terrain_view.is_some() {
+        let clear = if terrain_anchor.is_some() {
             wgpu::Color {
                 r: 0.23,
                 g: 0.46,
@@ -333,7 +338,7 @@ impl<'a> Pass<'a> {
         let mut data = [0; 80];
         for (dest, v) in data
             .chunks_exact_mut(4)
-            .zip(vp.to_cols_array().into_iter().chain([
+            .zip(line_vp.to_cols_array().into_iter().chain([
                 target.extent.width as f32,
                 target.extent.height as f32,
                 0.,
@@ -344,7 +349,7 @@ impl<'a> Pass<'a> {
         }
         queue.write_buffer(&self.globals, 0, &data);
         let mut data = [0; 6 * 12 * 32];
-        let line_count = write_lines(cubes, &mut data);
+        let line_count = write_lines(cubes, eye_origin, &mut data);
         if line_count != 0 {
             queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);
         }
@@ -376,7 +381,7 @@ impl<'a> Pass<'a> {
                 ..Default::default()
             });
             #[cfg(feature = "horizon-terrain-probe")]
-            if terrain_view.is_some() {
+            if terrain_anchor.is_some() {
                 self.terrain.draw(&mut pass);
             }
             pass.set_pipeline(&self.pipeline);
@@ -405,7 +410,7 @@ impl<'a> Pass<'a> {
     }
 }
 
-fn write_lines(cubes: &[Cube], dest: &mut [u8]) -> u32 {
+fn write_lines(cubes: &[Cube], eye_origin: Vec3, dest: &mut [u8]) -> u32 {
     const EDGES: [(u8, u8); 12] = [
         (0, 1),
         (2, 3),
@@ -424,7 +429,7 @@ fn write_lines(cubes: &[Cube], dest: &mut [u8]) -> u32 {
     for cube in cubes {
         let corners: [_; 8] = std::array::from_fn(|i| {
             let c = |bit| if i & bit == 0 { -0.5 } else { 0.5 };
-            cube.model.transform_point3(Vec3::new(c(1), c(2), c(4)))
+            cube.model.transform_point3(Vec3::new(c(1), c(2), c(4))) - eye_origin
         });
         let [r, g, b, a] = cube.color.map(|c| (c.clamp(0., 1.) * 255.).round() as u8);
         for (a_index, b_index) in EDGES {
@@ -596,16 +601,19 @@ mod tests {
     }
 
     #[test]
-    fn line_instances_keep_horizon_bgra_packing_and_world_position() {
+    fn line_instances_keep_horizon_bgra_packing_and_eye_relative_position() {
         let mut bytes = [0; 12 * 32];
         let cube = Cube {
             model: Mat4::from_translation(Vec3::new(1.0, 2.0, -3.0)),
             color: [1., 0.5, 0., 1.],
         };
-        assert_eq!(write_lines(&[cube], &mut bytes), 12);
+        assert_eq!(
+            write_lines(&[cube], Vec3::new(0.0, 0.0, -2.0), &mut bytes),
+            12
+        );
         let read = |i| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-        assert_eq!([read(0), read(4), read(8)], [0.5, 1.5, -3.5]);
-        assert_eq!([read(12), read(16), read(20)], [1.5, 1.5, -3.5]);
+        assert_eq!([read(0), read(4), read(8)], [0.5, 1.5, -1.5]);
+        assert_eq!([read(12), read(16), read(20)], [1.5, 1.5, -1.5]);
         assert_eq!(&bytes[24..28], &[0, 128, 255, 255]);
         assert_eq!(read(28), 2.);
     }
@@ -673,7 +681,7 @@ mod gpu_test {
             angle_up: 0.5,
             angle_down: -0.5,
         };
-        let centroid = |eye: f32| {
+        let centroid = |eye: f32, shift: Vec3| {
             let target = pass
                 .target(
                     vk::Format::R8G8B8A8_UNORM,
@@ -696,8 +704,12 @@ mod gpu_test {
             // No wgpu command ever reads this mock runtime-owned texture.
             // Raw copy and barrier are checked by Vulkan validation.
             let dst = unsafe { destination.as_hal::<Vulkan>().unwrap().raw_handle() };
-            let vp = crate::math::projection(fov, 0.05, 100.)
-                * Mat4::from_translation(Vec3::new(-eye, 0., 0.));
+            let eye_origin = shift + Vec3::new(eye, 0., 0.);
+            let vp = crate::math::projection(fov, 0.05, 100.) * Mat4::from_translation(-eye_origin);
+            let translated = Cube {
+                model: Mat4::from_translation(shift) * cube.model,
+                color: cube.color,
+            };
             #[cfg(feature = "horizon-world-probe")]
             let anchor = crate::world::ORIGIN;
             #[cfg(all(
@@ -709,9 +721,10 @@ mod gpu_test {
                 &target,
                 dst.as_raw(),
                 vp,
-                &[cube],
+                &[translated],
+                eye_origin,
                 #[cfg(feature = "horizon-terrain-probe")]
-                Some((Vec3::new(eye, 0., 0.), anchor)),
+                Some(anchor + shift),
             )
             .unwrap();
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -773,9 +786,16 @@ mod gpu_test {
             );
             sum as f32 / count as f32
         };
-        assert!(
-            centroid(-0.032) > centroid(0.032) + 1.0,
-            "eye parallax lost"
-        );
+        let left = centroid(-0.032, Vec3::ZERO);
+        let right = centroid(0.032, Vec3::ZERO);
+        assert!(left > right + 1.0, "eye parallax lost");
+        let far = Vec3::new(32., 0., -50.);
+        for (eye, near) in [(-0.032, left), (0.032, right)] {
+            let distant = centroid(eye, far);
+            assert!(
+                (distant - near).abs() < 0.15,
+                "outline drifted at far world coordinates: near {near}, far {distant}"
+            );
+        }
     }
 }
