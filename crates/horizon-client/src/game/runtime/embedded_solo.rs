@@ -94,7 +94,11 @@ impl SoloEngine {
             &paths.cache().join("jars"),
             paths.cache(),
         )?;
-        let settings = Settings::default();
+        let settings = Settings {
+            render_distance: 4,
+            simulation_distance: 4,
+            ..Settings::default()
+        };
         let loaded = super::load_resources(
             root,
             Vec::new(),

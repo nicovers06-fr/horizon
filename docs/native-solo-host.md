@@ -40,3 +40,23 @@ check, protocol fixture or visible change in the old demo is not this test.
 No Mojang resources are included in the repository or a distributed APK.
 Use the player's legitimately obtained data prepared for the version expected
 by the current branch; see [Native client](native-client.md).
+
+### Headless smoke entry point
+
+With a **disposable copy** of a creative world, put a block in the given
+offline player's selected hotbar slot and spawn that player within reach of
+a supporting block. Pass the coordinates of the empty cell above the support
+and the two expected numeric block state IDs from the prepared registry:
+
+```sh
+cargo run --locked --no-default-features -p horizon-game --example embedded_solo_smoke -- \
+  /absolute/prepared/resources /absolute/private/root fixture OfflinePlayer \
+  X Y Z BEFORE_STATE PLACED_STATE
+```
+
+Isolate the environment as described in [AGENTS.md](../AGENTS.md). Do not
+point the test at an original save: it sends a real use-on-block packet and
+persists the change. The smoke program waits for the server-owned block
+state, not its sequence acknowledgement, and joins a fresh session to prove
+the edit survives. An external fixture harness should hash its untouched
+original before and after the test. The APK does not ship this command.
