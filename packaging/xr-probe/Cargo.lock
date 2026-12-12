@@ -661,16 +661,19 @@ dependencies = [
  "ash",
  "bytemuck",
  "ctrlc",
+ "getrandom 0.4.4",
  "glam",
  "horizon-assets",
  "horizon-core",
  "horizon-world",
+ "jni",
  "log",
  "naga",
  "openxr",
  "pollster",
  "rustix",
  "wgpu",
+ "zip",
 ]
 
 [[package]]

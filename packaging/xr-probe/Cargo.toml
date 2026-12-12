@@ -17,7 +17,7 @@ horizon-render-probe = ["dep:wgpu", "dep:pollster"]
 horizon-terrain-probe = ["horizon-render-probe"]
 horizon-world-probe = ["horizon-terrain-probe"]
 horizon-chunk-probe = ["horizon-world-probe", "dep:horizon-world", "dep:horizon-core", "dep:rustix"]
-horizon-mesh-probe = ["horizon-chunk-probe", "dep:horizon-assets", "dep:bytemuck"]
+horizon-mesh-probe = ["horizon-chunk-probe", "dep:horizon-assets", "dep:bytemuck", "dep:zip", "dep:getrandom", "dep:jni"]
 
 # Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
 [patch.crates-io]
@@ -25,6 +25,8 @@ wgpu-hal = { path = "../../third_party/wgpu-hal" }
 naga = { path = "../../third_party/naga" }
 
 [dependencies]
+getrandom = { version = "0.4", optional = true }
+zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }
 bytemuck = { version = "1.24", optional = true }
 horizon-assets = { path = "../../crates/horizon-assets", optional = true }
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"], optional = true }
@@ -42,6 +44,7 @@ ctrlc = "3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
+jni = { version = "0.22.4", optional = true }
 android_logger = "0.15"
 log = "0.4"
 

@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
+#[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
+mod android_preview;
 #[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sample;
 #[cfg(feature = "horizon-mesh-probe")]
@@ -15,6 +17,8 @@ mod preview_registry;
 mod preview_shapes;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_stream;
+#[cfg(feature = "horizon-mesh-probe")]
+mod preview_zip;
 #[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
@@ -49,7 +53,7 @@ fn info(message: std::fmt::Arguments<'_>) {
 }
 
 /// Check the exact same preview loader as the XR entry point, without a headset.
-#[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+#[cfg(feature = "horizon-mesh-probe")]
 pub fn check_preview(dir: &std::path::Path) -> Result<()> {
     let source = region_preview::DiskPreview::open(dir)?.context("missing preview origin.txt")?;
     let mut scene = world::Arena::default();
@@ -64,12 +68,20 @@ pub fn check_preview(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Validate an import exactly as the Android handoff does, without a headset.
+#[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+pub fn check_preview_zip(path: &std::path::Path) -> Result<()> {
+    preview_zip::TempPreview::load(std::fs::File::open(path)?, &std::env::temp_dir())?;
+    Ok(())
+}
+
 /// Runs a native OpenXR session; the host checks its lifecycle between frames.
 pub fn run(
     platform: &Platform,
     mut stop: impl FnMut() -> bool,
     #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
     #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
 ) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
@@ -149,7 +161,7 @@ pub fn run(
                 (save, true)
             }
         },
-        None => (save, false),
+        None => (save, import_failed),
     };
     #[cfg(feature = "horizon-chunk-probe")]
     let storage_fault = match save {
@@ -845,6 +857,26 @@ fn android_main(app: android_activity::AndroidApp) {
     let save = app
         .internal_data_path()
         .map(|dir| dir.join("horizon-xr-world").join("region"));
+    #[cfg(feature = "horizon-mesh-probe")]
+    let (imported, import_failed) = match android_preview::import(&app) {
+        Ok(preview) => (preview, false),
+        Err(error) => {
+            log::warn!("Horizon preview import refused: {error:#}");
+            (None, true)
+        }
+    };
+    #[cfg(feature = "horizon-mesh-probe")]
+    let preview = imported
+        .as_ref()
+        .map(|directory| directory.path().to_owned())
+        .or_else(|| {
+            if import_failed {
+                None
+            } else {
+                app.external_data_path()
+                    .map(|dir| dir.join("horizon-xr-preview"))
+            }
+        });
     let result = run(
         &platform,
         || {
@@ -858,8 +890,9 @@ fn android_main(app: android_activity::AndroidApp) {
         #[cfg(feature = "horizon-chunk-probe")]
         save,
         #[cfg(feature = "horizon-mesh-probe")]
-        app.external_data_path()
-            .map(|dir| dir.join("horizon-xr-preview")),
+        preview,
+        #[cfg(feature = "horizon-mesh-probe")]
+        import_failed,
     );
     if let Err(error) = result {
         log::error!("{error:#}");

@@ -20,6 +20,18 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    if let Some(arg) = std::env::args_os().nth(1)
+        && arg == "--check-preview-zip"
+    {
+        let path = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("supply a Horizon preview ZIP"))?;
+        horizon_xr_probe::check_preview_zip(std::path::Path::new(&path))?;
+        println!("Horizon XR preview ZIP OK");
+        return Ok(());
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
@@ -40,6 +52,8 @@ fn main() -> anyhow::Result<()> {
         Some(save),
         #[cfg(feature = "horizon-mesh-probe")]
         preview,
+        #[cfg(feature = "horizon-mesh-probe")]
+        false,
     )
 }
 
