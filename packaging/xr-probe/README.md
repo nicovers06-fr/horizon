@@ -674,3 +674,13 @@ hardware from Android build identity as well, using the headset OEM names
 also found in [ALVR's device detection](https://github.com/alvr-org/ALVR/blob/master/alvr/system_info/src/lib.rs).
 Normal Android phones still take the touch path. The app ID, manifest launch
 mode, save formats, and Linux OpenXR startup are unchanged.
+
+### 0.25.4: Select hotbar slots directly in VR
+
+The full inventory and the quick hotbar sit farther back and inward along
+the left forearm, positioned from the tracked grip and headset. Raise that
+arm with the inventory closed. Aim the right controller at
+a slot in the compact hotbar and press the right trigger to equip it. The
+selected slot is outlined; the panel consumes the trigger instead of mining
+through it. Left X still opens the full inventory to fill the hotbar, and
+right A still cycles occupied slots. Phone controls and saves are unchanged.

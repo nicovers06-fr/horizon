@@ -44,6 +44,9 @@ const TABS: [(Tab, usize, u32, bool, &str); 3] = [
 const FIELD: Vec2 = Vec2::new(82., 6.);
 const FIELD_SIZE: Vec2 = Vec2::new(80., 9.);
 const SIDE: f32 = 18.;
+const WRIST_BAR_AT: Vec2 = Vec2::new(12., 50.);
+const WRIST_BAR_SIZE: Vec2 = Vec2::new(171., 34.);
+const WRIST_BAR_STEP: f32 = 18.;
 const CATALOG: [Block; 5] = [
     Block::Stone,
     Block::Dirt,
@@ -703,6 +706,30 @@ impl Inventory {
         }
     }
 
+    pub(crate) fn wrist_hotbar(
+        &self,
+        hover: Option<usize>,
+        emit: &mut impl FnMut(Vec2, Vec2, [f32; 4]),
+    ) {
+        emit(WRIST_BAR_AT, WRIST_BAR_SIZE, [0.14, 0.15, 0.18, 1.]);
+        crate::inventory_text::draw(
+            "BLOCS  X INVENTAIRE",
+            WRIST_BAR_AT + Vec2::new(5., 4.),
+            1.,
+            [0.93, 0.93, 0.96, 1.],
+            emit,
+        );
+        for slot in 0..9 {
+            slot_art(
+                wrist_bar_slot(slot),
+                self.hotbar[slot],
+                hover == Some(slot),
+                slot == self.active,
+                emit,
+            );
+        }
+    }
+
     fn table_panel(
         &self,
         hover: Option<usize>,
@@ -908,7 +935,14 @@ pub(crate) struct Wrist {
 impl Wrist {
     const METRES: f32 = 0.00185;
     pub(crate) fn from_grip(grip: Mat4, head: Vec3) -> Option<Self> {
-        let center = grip.transform_point3(Vec3::new(0., 0.09, 0.13));
+        // OpenXR grip +Z points back toward the wrist. Move down the
+        // forearm, then toward the body *across* it without rotating the
+        // readable panel away from the head. No elbow tracker is required.
+        let hand = grip.w_axis.truncate();
+        let forearm = grip.z_axis.truncate().with_y(0.).try_normalize();
+        let to_body = (head - hand).with_y(0.).normalize_or_zero();
+        let inset = forearm.map_or(to_body, |axis| to_body - axis * to_body.dot(axis));
+        let center = grip.transform_point3(Vec3::new(0., 0.07, 0.19)) + 0.10 * inset;
         let toward = (head - center).try_normalize()?;
         let right = Vec3::Y.cross(toward).try_normalize().unwrap_or(Vec3::X);
         let down = right.cross(toward).normalize();
@@ -951,9 +985,87 @@ pub(crate) struct VrPanel {
     pub(crate) ray: Option<(Vec3, Vec3)>,
 }
 
+fn wrist_bar_slot(slot: usize) -> Vec2 {
+    WRIST_BAR_AT + Vec2::new(5. + slot as f32 * WRIST_BAR_STEP, 12.)
+}
+
+impl VrPanel {
+    /// The closed inventory presents a compact, directly selectable hotbar.
+    /// Return whether the ray landed on its backing plate, including gutters,
+    /// so a missed slot cannot break the world behind the interface.
+    pub(crate) fn hotbar(
+        wrist: Wrist,
+        right: Option<Mat4>,
+        select: bool,
+        inventory: &mut Inventory,
+    ) -> (Self, bool) {
+        let over = right.and_then(|right| {
+            let from = right.w_axis.truncate();
+            let (uv, to) = wrist.aim(from, -right.z_axis.truncate())?;
+            inside(uv, WRIST_BAR_AT, WRIST_BAR_SIZE).then_some((uv, from, to))
+        });
+        let hover = over.and_then(|(uv, _, _)| {
+            (0..9).find(|&slot| inside(uv, wrist_bar_slot(slot), Vec2::splat(SIDE)))
+        });
+        if select && let Some(slot) = hover {
+            inventory.press(slot);
+        }
+        let panel = Self {
+            wrist,
+            hover,
+            cursor: None,
+            ray: over.map(|(_, from, to)| (from, to)),
+        };
+        (panel, over.is_some())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn left_panel_sits_behind_the_grip_and_inward() {
+        let hand = Vec3::new(-0.4, 1.15, -0.5);
+        let wrist =
+            Wrist::from_grip(Mat4::from_translation(hand), Vec3::new(0., 1.65, 0.)).unwrap();
+        let offset = wrist.center - hand;
+        assert!(offset.x > 0.05, "toward the body, not the outside");
+        assert!(offset.z > 0.18, "farther back along the forearm");
+        let from = Vec3::new(0.25, 1.4, -0.3);
+        let (uv, hit) = wrist.aim(from, wrist.center - from).unwrap();
+        assert!(hit.abs_diff_eq(wrist.center, 1e-5));
+        assert!(uv.abs_diff_eq(PANEL_ORIGIN + SIZE * 0.5, 1e-3));
+    }
+
+    #[test]
+    fn wrist_hotbar_equips_a_pointed_slot_and_shields_the_world() {
+        let origin = Vec3::new(0.25, 1.4, -0.25);
+        let wrist = Wrist::from_grip(
+            Mat4::from_translation(Vec3::new(-0.2, 1.2, -0.5)),
+            Vec3::new(0., 1.7, 0.),
+        )
+        .unwrap();
+        let mut inventory = Inventory::default();
+        let aim = |uv| Mat4::look_at_rh(origin, wrist.point(uv), Vec3::Y).inverse();
+        let hover = aim(wrist_bar_slot(2) + Vec2::splat(9.));
+        let (panel, shields_world) = VrPanel::hotbar(wrist, Some(hover), false, &mut inventory);
+        assert!(shields_world && panel.ray.is_some());
+        assert_eq!(panel.hover, Some(2));
+        assert_eq!(inventory.block(), Some(Block::Stone));
+        VrPanel::hotbar(wrist, Some(hover), true, &mut inventory);
+        assert_eq!(inventory.block(), Some(Block::Grass));
+
+        let gutter = aim(WRIST_BAR_AT + Vec2::new(2., 2.));
+        let (panel, shields_world) = VrPanel::hotbar(wrist, Some(gutter), true, &mut inventory);
+        assert!(shields_world && panel.hover.is_none());
+        assert_eq!(inventory.block(), Some(Block::Grass));
+
+        let outside = aim(WRIST_BAR_AT - Vec2::new(0., 9.));
+        let (panel, shields_world) = VrPanel::hotbar(wrist, Some(outside), true, &mut inventory);
+        assert!(!shields_world && panel.ray.is_none());
+        assert_eq!(inventory.block(), Some(Block::Grass));
+    }
+
     #[test]
     fn creative_click_copies_to_cursor_and_hotbar_without_emptying_catalog() {
         let mut i = Inventory::default();

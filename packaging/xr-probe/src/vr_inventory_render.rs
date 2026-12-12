@@ -71,10 +71,15 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec4f };
                 vertices.push([x, y, z, w, color[0], color[1], color[2], color[3]]);
             }
         };
-        inventory.panel(panel.hover, panel.cursor, &mut |at, size, color| {
+        let mut paint = |at: Vec2, size: Vec2, color| {
             let corners = [at, at + Vec2::X * size.x, at + size, at + Vec2::Y * size.y];
             quad(corners.map(|p| panel.wrist.point(p)), color);
-        });
+        };
+        if inventory.open {
+            inventory.panel(panel.hover, panel.cursor, &mut paint);
+        } else {
+            inventory.wrist_hotbar(panel.hover, &mut paint);
+        }
         if let Some((from, to)) = panel.ray
             && let Some(width) = (to - from).cross(eye - from).try_normalize()
         {

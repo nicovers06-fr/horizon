@@ -639,11 +639,23 @@ fn run_traced(
                         }
                         can_edit = false;
                     } else {
-                        pointer_edge.update(None);
                         if !block_edit_ready && hands.iter().all(|h| !h.pressed) && !menu_changed {
                             block_edit_ready = true;
                         }
                         can_edit &= block_edit_ready && !menu_changed;
+                        let right = hands[1].aim.map(|pose| tracking * math::pose(pose));
+                        // Sample the trigger even away from the bar. Holding it
+                        // while moving the ray onto the bar must not equip a slot.
+                        let select = pointer_edge
+                            .update((can_edit && right.is_some()).then_some(hands[1].pressed));
+                        if let Some(wrist) = hands[0].pose.and_then(|grip| {
+                            inventory::Wrist::from_grip(tracking * math::pose(grip), world_head)
+                        }) {
+                            let (panel, shields_world) =
+                                inventory::VrPanel::hotbar(wrist, right, select, &mut inventory);
+                            wrist_panel = Some(panel);
+                            can_edit &= !shields_world;
+                        }
                     }
                     if let Some(block) = inventory.block() {
                         arena.select_build_block(block);

@@ -709,7 +709,7 @@ mod gpu_test {
             #[cfg(feature = "horizon-world-probe")]
             crate::world::Arena::default(),
             #[cfg(feature = "horizon-mesh-probe")]
-            false,
+            None,
         );
     }
 
@@ -721,19 +721,26 @@ mod gpu_test {
         let mut sample = crate::world::SampleSwitch::new().unwrap();
         sample.update(Some(false), &mut arena);
         assert!(sample.update(Some(true), &mut arena));
-        check_eye_images(arena, false);
+        check_eye_images(arena, None);
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
     #[test]
     #[ignore = "requires a CPU Vulkan driver; run with --ignored and validation layers"]
     fn renders_both_eyes_with_wrist_panel() {
-        check_eye_images(crate::world::Arena::default(), true);
+        check_eye_images(crate::world::Arena::default(), Some(true));
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    #[ignore = "requires a CPU Vulkan driver; run with --ignored and validation layers"]
+    fn renders_both_eyes_with_closed_inventory_hotbar() {
+        check_eye_images(crate::world::Arena::default(), Some(false));
     }
 
     fn check_eye_images(
         #[cfg(feature = "horizon-world-probe")] arena: crate::world::Arena,
-        #[cfg(feature = "horizon-mesh-probe")] wrist_open: bool,
+        #[cfg(feature = "horizon-mesh-probe")] wrist_open: Option<bool>,
     ) {
         let graphics = Graphics::software_test_device().unwrap();
         let pass = Pass::new(&graphics, vk::Format::R8G8B8A8_UNORM).unwrap();
@@ -799,7 +806,9 @@ mod gpu_test {
             let (inventory, panel) = {
                 use crate::inventory::{Inventory, VrPanel, Wrist};
                 let mut inventory = Inventory::default();
-                inventory.toggle();
+                if wrist_open == Some(true) {
+                    inventory.toggle();
+                }
                 let grip = Mat4::from_translation(shift + Vec3::new(0.39, -0.30, -0.91));
                 let wrist = Wrist::from_grip(grip, shift).unwrap();
                 (
@@ -824,7 +833,7 @@ mod gpu_test {
                 #[cfg(feature = "horizon-terrain-probe")]
                 Some(anchor + shift),
                 #[cfg(feature = "horizon-mesh-probe")]
-                wrist_open.then_some((&panel, &inventory)),
+                wrist_open.map(|_| (&panel, &inventory)),
             )
             .unwrap();
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -856,11 +865,28 @@ mod gpu_test {
             rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
             let bytes = slice.get_mapped_range().unwrap();
             #[cfg(feature = "horizon-mesh-probe")]
-            if wrist_open {
+            if wrist_open == Some(true) {
                 let panel_pixels = bytes.chunks_exact(4).filter(|c| c[..3] == [204; 3]).count();
                 assert!(
                     panel_pixels > 30,
                     "wrist panel must be composited in each eye"
+                );
+            }
+
+            #[cfg(feature = "horizon-mesh-probe")]
+            if wrist_open == Some(false) {
+                let bar_pixels = bytes
+                    .chunks_exact(4)
+                    .filter(|c| {
+                        c[..3]
+                            .iter()
+                            .zip([36u8, 38, 46])
+                            .all(|(a, b)| a.abs_diff(b) <= 1)
+                    })
+                    .count();
+                assert!(
+                    bar_pixels > 6,
+                    "closed inventory hotbar not visible in each eye"
                 );
             }
 
