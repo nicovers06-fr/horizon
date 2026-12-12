@@ -12,6 +12,8 @@ mod bundled_sides;
 mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
+#[cfg(feature = "horizon-mesh-probe")]
+mod demo_save;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
 mod flat_controls;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
@@ -169,6 +171,8 @@ pub fn run(
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
     #[cfg(feature = "horizon-mesh-probe")]
+    let demo_path = save.clone();
+    #[cfg(feature = "horizon-mesh-probe")]
     let (save, preview_fault) = match preview {
         Some(dir) => match arena.load_preview(&dir) {
             Ok(true) => {
@@ -204,7 +208,7 @@ pub fn run(
         }
     };
     #[cfg(feature = "horizon-mesh-probe")]
-    let mut sample = match world::SampleSwitch::new() {
+    let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
         Err(error) => {
             info(format_args!("Bundled terrain rejected: {error:#}"));
@@ -422,7 +426,7 @@ pub fn run(
             #[cfg(feature = "horizon-mesh-probe")]
             let (storage_fault, preview_fault) =
                 if sample.as_ref().is_some_and(|sample| sample.active) {
-                    (0, false)
+                    (u8::from(arena.demo_save_fault()), false)
                 } else {
                     (storage_fault, preview_fault)
                 };

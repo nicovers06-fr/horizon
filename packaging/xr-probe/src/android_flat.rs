@@ -92,13 +92,13 @@ pub(crate) fn run(
     {
         log::warn!("Horizon Android preview rejected: {error:#}");
     }
+    let mut sample = SampleSwitch::with_storage(save.as_deref())?;
     if !scene.is_preview()
         && let Some(save) = save
         && let Err((_, error)) = scene.load(save)
     {
         log::warn!("Horizon Android storage unavailable: {error:#}");
     }
-    let mut sample = SampleSwitch::new()?;
     let mut player = Player::default();
     let mut controls = Controls::default();
     let mut renderer: Option<Renderer> = None;
@@ -226,11 +226,15 @@ pub(crate) fn run(
         );
         let eye = player.transform().transform_point3(Vec3::ZERO);
         dirty |= scene.update_stream(eye);
+        let old_save_fault = scene.demo_save_fault();
         let hit = scene.hit(eye, forward);
         if place != remove
             && let Some(hit) = hit
         {
             dirty |= scene.edit(hit, place, eye);
+        }
+        if scene.demo_save_fault() && (switched || !old_save_fault) {
+            crate::android_preview::demo_save_fault(app);
         }
         let target = scene
             .hit(eye, forward)

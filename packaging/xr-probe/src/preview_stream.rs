@@ -17,7 +17,7 @@ use crate::region_preview::{DiskPreview, Patch};
 const FIRST: i32 = -6;
 const LAST: i32 = 0;
 // Bound coordinates well inside the useful precision of the f32 renderer.
-const GENERATED_BOUND: i32 = 2048;
+pub(crate) const GENERATED_BOUND: i32 = 2048;
 const START: [i32; 2] = [-1, 0];
 type Tile = [i32; 2];
 type Tiles = BTreeMap<Tile, Arc<Patch>>;

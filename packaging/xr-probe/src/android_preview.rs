@@ -173,6 +173,29 @@ pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
     let layout = dimensions
         .as_ref()
         .map(|map| (map.grid.is_some(), map.rows.is_some()));
+    toast(app, move |french| match (french, layout) {
+        (true, Some((true, _))) => "Carte importée · chargement sur deux axes",
+        (true, Some((false, true))) => "Carte en bande importée · longueur uniquement",
+        (true, Some((false, false))) => "Petit aperçu fixe importé",
+        (true, None) => "ZIP non ouvert · retour à l’arène",
+        (false, Some((true, _))) => "Map imported · two-axis streaming",
+        (false, Some((false, true))) => "Strip map imported · length only",
+        (false, Some((false, false))) => "Small static preview imported",
+        (false, None) => "ZIP could not be opened · showing arena",
+    });
+}
+
+pub(crate) fn demo_save_fault(app: &AndroidApp) {
+    toast(app, |french| {
+        if french {
+            "Sauvegarde indisponible · terrain généré en lecture seule"
+        } else {
+            "Save unavailable · generated terrain is read-only"
+        }
+    });
+}
+
+fn toast(app: &AndroidApp, message: impl FnOnce(bool) -> &'static str + Send + 'static) {
     let owned = app.clone();
     app.run_on_java_main_thread(Box::new(move || {
         let show = || -> Result<()> {
@@ -187,16 +210,7 @@ pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
                 let lang = env.call_method(&locale, jni_str!("getLanguage"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
                 let lang: JString = env.cast_local::<JString>(lang)?;
                 let french = lang.try_to_string(env)? == "fr";
-                let text = env.new_string(match (french, layout) {
-                    (true, Some((true, _))) => "Carte importée · chargement sur deux axes",
-                    (true, Some((false, true))) => "Carte en bande importée · longueur uniquement",
-                    (true, Some((false, false))) => "Petit aperçu fixe importé",
-                    (true, None) => "ZIP non ouvert · retour à l’arène",
-                    (false, Some((true, _))) => "Map imported · two-axis streaming",
-                    (false, Some((false, true))) => "Strip map imported · length only",
-                    (false, Some((false, false))) => "Small static preview imported",
-                    (false, None) => "ZIP could not be opened · showing arena",
-                })?;
+                let text = env.new_string(message(french))?;
                 let toast = env.call_static_method(
                     jni_str!("android/widget/Toast"), jni_str!("makeText"),
                     jni_sig!("(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;"),
@@ -207,7 +221,7 @@ pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
             })
         };
         if let Err(error) = show() {
-            log::warn!("Could not display preview import status: {error:#}");
+            log::warn!("Could not display Android status: {error:#}");
         }
     }));
 }

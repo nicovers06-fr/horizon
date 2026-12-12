@@ -525,3 +525,11 @@ The phone now draws the same depth-tested, eye-relative selection outline as
 OpenXR. It follows the ray used by the break/place buttons and updates after an
 edit; aiming at empty space removes the outline. Slabs show their own height;
 stairs show the selected voxel. Saves and input mapping are unchanged.
+
+### 0.17.0: Generated-world edits survive restarting the app
+
+The Mountain / B demo keeps its own private, bounded snapshot of block edits
+next to (not within) the arena's Anvil region directory. Accepted edits are
+committed atomically before appearing. A corrupt or locked snapshot is not
+replaced: the demo opens read-only (Android phone toast, XR orange marker).
+Arena saves and read-only imported ZIPs are unaffected. Saves stay on-device.

@@ -1,6 +1,6 @@
 //! Bounded standalone playtest of XR input and the Horizon terrain renderer.
 //! Original arena; the chunk build persists it with Horizon's region codec.
-#[cfg(any(not(feature = "horizon-chunk-probe"), feature = "horizon-mesh-probe"))]
+#[cfg(not(feature = "horizon-chunk-probe"))]
 use std::collections::BTreeMap;
 
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
@@ -13,7 +13,9 @@ pub(crate) const X: std::ops::RangeInclusive<i32> = -6..=6;
 pub(crate) const Z: std::ops::RangeInclusive<i32> = -13..=3;
 pub(crate) const Y: std::ops::RangeInclusive<i32> = -1..=4;
 #[cfg(feature = "horizon-mesh-probe")]
-const MAX_DEMO_EDITS: usize = 8192;
+use crate::demo_save::{Edits, MAX_EDITS, Store};
+#[cfg(feature = "horizon-mesh-probe")]
+use anyhow::Context;
 
 #[cfg_attr(not(feature = "horizon-chunk-probe"), derive(Default))]
 pub(crate) struct Arena {
@@ -34,7 +36,11 @@ pub(crate) struct Arena {
     // Present only in the built-in procedural world. None is a broken
     // block when it is a value in the overlay, not a missing entry.
     #[cfg(feature = "horizon-mesh-probe")]
-    stream_edits: Option<BTreeMap<[i32; 3], Option<u16>>>,
+    stream_edits: Option<Edits>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    demo_save: Option<Store>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    demo_save_fault: bool,
 }
 
 /// Keep the launch scene, including its writer and pending saves, resident.
@@ -50,7 +56,7 @@ impl SampleSwitch {
     pub(crate) fn new() -> anyhow::Result<Self> {
         let alternate = Arena {
             stream: Some(crate::preview_stream::Stream::new()?),
-            stream_edits: Some(BTreeMap::new()),
+            stream_edits: Some(Edits::new()),
             ..Arena::default()
         };
         Ok(Self {
@@ -58,6 +64,24 @@ impl SampleSwitch {
             active: false,
             armed: false,
         })
+    }
+
+    pub(crate) fn with_storage(path: Option<&std::path::Path>) -> anyhow::Result<Self> {
+        let mut sample = Self::new()?;
+        match path
+            .context("generated demo save path unavailable")
+            .and_then(Store::open)
+        {
+            Ok((store, edits)) => {
+                sample.alternate.demo_save = Some(store);
+                sample.alternate.stream_edits = Some(edits);
+            }
+            Err(error) => {
+                crate::info(format_args!("Generated demo opened read-only: {error:#}"));
+                sample.alternate.demo_save_fault = true;
+            }
+        }
+        Ok(sample)
     }
 
     /// Require a release after focus is lost; one switch per B press.
@@ -104,11 +128,20 @@ impl Default for Arena {
             preview_height: Y,
             #[cfg(feature = "horizon-mesh-probe")]
             stream_edits: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            demo_save: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            demo_save_fault: false,
         }
     }
 }
 
 impl Arena {
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn demo_save_fault(&self) -> bool {
+        self.demo_save_fault
+    }
+
     #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn is_preview(&self) -> bool {
         self.preview.is_some() || self.stream.is_some()
@@ -177,6 +210,8 @@ impl Arena {
         }
         self.preview_height = height;
         self.stream_edits = None;
+        self.demo_save = None;
+        self.demo_save_fault = false;
         self.mesh_cache = Default::default();
         Ok(())
     }
@@ -467,6 +502,9 @@ impl Arena {
 
     #[cfg(feature = "horizon-mesh-probe")]
     fn edit_stream(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        if self.demo_save_fault {
+            return false;
+        }
         let Some(stream) = self.stream.as_ref() else {
             return false;
         };
@@ -509,14 +547,26 @@ impl Arena {
         }
         let after = place.then_some(3);
         let base = stream.get(target);
-        if after != base && overlay.len() >= MAX_DEMO_EDITS && !overlay.contains_key(&target) {
+        if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
             return false;
         }
         let overlay = self.stream_edits.as_mut().expect("checked editable");
-        if after == base {
-            overlay.remove(&target);
+        let previous = if after == base {
+            overlay.remove(&target)
         } else {
-            overlay.insert(target, after);
+            overlay.insert(target, after)
+        };
+        if let Some(store) = &self.demo_save
+            && let Err(error) = store.commit(overlay)
+        {
+            if let Some(value) = previous {
+                overlay.insert(target, value);
+            } else {
+                overlay.remove(&target);
+            }
+            self.demo_save_fault = true;
+            crate::info(format_args!("Generated demo edit not saved: {error:#}"));
+            return false;
         }
         self.mesh_cache.get_mut().dirty_block(target);
         true
@@ -806,6 +856,100 @@ mod tests {
         assert_eq!(scene.voxel(target), None);
         assert_eq!(scene.mesh(), mesh_before);
         assert!(scene.stream_edits.as_ref().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn generated_demo_round_trip_is_separate_from_arena() {
+        let root = demo_test_dir("restart");
+        let regions = root.join("region");
+        std::fs::create_dir_all(&regions).unwrap();
+        let sentinel = regions.join("r.0.0.mca");
+        std::fs::write(&sentinel, b"unchanged arena fixture").unwrap();
+        let (placed, removed, mesh) = {
+            let mut scene = Arena::default();
+            let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
+            sample.update(Some(false), &mut scene);
+            assert!(sample.update(Some(true), &mut scene));
+            assert!(!scene.demo_save_fault());
+            let mut cells = (-12..12)
+                .flat_map(|x| (-20..-1).map(move |z| [x, 0, z]))
+                .filter(|&p| scene.stream.as_ref().unwrap().contains(p));
+            let removed = cells.clone().find(|&p| scene.voxel(p).is_some()).unwrap();
+            let placed = cells.find(|&p| scene.voxel(p).is_none()).unwrap();
+            let head = Vec3::new(0., 0., 8.);
+            assert!(scene.edit(
+                Hit {
+                    cell: removed,
+                    prior: None
+                },
+                false,
+                head
+            ));
+            assert!(scene.edit(
+                Hit {
+                    cell: [placed[0], -1, placed[2]],
+                    prior: Some(placed)
+                },
+                true,
+                head
+            ));
+            // Model a second activity without disturbing the current writer.
+            assert!(Store::open(&regions).is_err());
+            (placed, removed, scene.mesh())
+        };
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        assert_eq!(scene.voxel(placed), Some(3));
+        assert_eq!(scene.voxel(removed), None);
+        assert_eq!(scene.mesh(), mesh);
+        assert_eq!(std::fs::read(sentinel).unwrap(), b"unchanged arena fixture");
+        drop(scene);
+        drop(sample);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn truncated_demo_snapshot_is_preserved_and_scene_is_read_only() {
+        let root = demo_test_dir("corrupt");
+        let dir = root.join("generated-demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("edits-v1.bin");
+        let truncated = b"HZDEMO01\x01\0\0\0";
+        std::fs::write(&file, truncated).unwrap();
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::with_storage(Some(&root.join("region"))).unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        assert!(scene.demo_save_fault());
+        let target = [0, 0, 0];
+        assert!(!scene.edit(
+            Hit {
+                cell: [0, -1, 0],
+                prior: Some(target)
+            },
+            true,
+            Vec3::Z * 4.
+        ));
+        assert_eq!(std::fs::read(file).unwrap(), truncated);
+        drop(scene);
+        drop(sample);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn demo_test_dir(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "horizon-demo-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ))
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
