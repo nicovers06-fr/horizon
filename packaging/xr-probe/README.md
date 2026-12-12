@@ -506,3 +506,15 @@ finite and are never extrapolated; the saved arena is unchanged.
 On Android phones, + (place) and − (break) now sit together at the
 bottom-right, with room below their touch targets. Mountain, home and
 floating joysticks are unchanged. Physical VR bindings are unchanged.
+
+### 0.16.0: Edit the generated world during a session
+
+Enter the built-in mountain/B scene to place and break blocks using the
+same controls as in the arena. Edits remain when tiles stream out or
+when switching back from the arena, but are not yet saved across app
+restarts. The feet and base floor are protected. Imported maps stay
+read-only and the arena keeps its separate existing save.
+
+To test on a phone, open Mountain, aim at the ground several blocks
+ahead and tap **+**, then aim at the new block and tap **−**. On a
+headset use the left and right triggers as in the arena.

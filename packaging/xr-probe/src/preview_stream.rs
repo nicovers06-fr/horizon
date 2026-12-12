@@ -167,6 +167,10 @@ impl Stream {
         })
     }
 
+    pub(crate) fn contains(&self, [x, _, z]: [i32; 3]) -> bool {
+        self.visible.contains_key(&self.extent.tile(x, z))
+    }
+
     pub(crate) fn get(&self, cell: [i32; 3]) -> Option<u16> {
         self.visible
             .get(&self.extent.tile(cell[0], cell[2]))?

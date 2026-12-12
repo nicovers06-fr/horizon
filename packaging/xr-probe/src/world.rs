@@ -1,6 +1,6 @@
 //! Bounded standalone playtest of XR input and the Horizon terrain renderer.
 //! Original arena; the chunk build persists it with Horizon's region codec.
-#[cfg(not(feature = "horizon-chunk-probe"))]
+#[cfg(any(not(feature = "horizon-chunk-probe"), feature = "horizon-mesh-probe"))]
 use std::collections::BTreeMap;
 
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
@@ -12,6 +12,8 @@ const SPEED: f32 = 1.35;
 pub(crate) const X: std::ops::RangeInclusive<i32> = -6..=6;
 pub(crate) const Z: std::ops::RangeInclusive<i32> = -13..=3;
 pub(crate) const Y: std::ops::RangeInclusive<i32> = -1..=4;
+#[cfg(feature = "horizon-mesh-probe")]
+const MAX_DEMO_EDITS: usize = 8192;
 
 #[cfg_attr(not(feature = "horizon-chunk-probe"), derive(Default))]
 pub(crate) struct Arena {
@@ -29,6 +31,10 @@ pub(crate) struct Arena {
     stream: Option<crate::preview_stream::Stream>,
     #[cfg(feature = "horizon-mesh-probe")]
     preview_height: std::ops::RangeInclusive<i32>,
+    // Present only in the built-in procedural world. None is a broken
+    // block when it is a value in the overlay, not a missing entry.
+    #[cfg(feature = "horizon-mesh-probe")]
+    stream_edits: Option<BTreeMap<[i32; 3], Option<u16>>>,
 }
 
 /// Keep the launch scene, including its writer and pending saves, resident.
@@ -44,6 +50,7 @@ impl SampleSwitch {
     pub(crate) fn new() -> anyhow::Result<Self> {
         let alternate = Arena {
             stream: Some(crate::preview_stream::Stream::new()?),
+            stream_edits: Some(BTreeMap::new()),
             ..Arena::default()
         };
         Ok(Self {
@@ -95,6 +102,8 @@ impl Default for Arena {
             stream: None,
             #[cfg(feature = "horizon-mesh-probe")]
             preview_height: Y,
+            #[cfg(feature = "horizon-mesh-probe")]
+            stream_edits: None,
         }
     }
 }
@@ -167,6 +176,7 @@ impl Arena {
             self.stream = None;
         }
         self.preview_height = height;
+        self.stream_edits = None;
         self.mesh_cache = Default::default();
         Ok(())
     }
@@ -208,6 +218,11 @@ impl Arena {
     fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
         #[cfg(feature = "horizon-mesh-probe")]
         if let Some(stream) = &self.stream {
+            if let Some(change) = self.stream_edits.as_ref().and_then(|edits| edits.get(&p))
+                && stream.contains(p)
+            {
+                return *change;
+            }
             return stream.get(p);
         }
         if !Y.contains(&y) {
@@ -362,13 +377,20 @@ impl Arena {
             side[i] = (boundary - grid[i]) * scale / ray[i];
         }
         let mut prior = None;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let mut entered_face = None;
         for _ in 0..64 {
             let point = cell.to_array();
             #[cfg(feature = "horizon-mesh-probe")]
             if preview && self.preview_solid(point) {
+                let cell = point.map(|x| x.div_euclid(2));
                 return Some(Hit {
-                    cell: point.map(|x| x.div_euclid(2)),
-                    prior: None,
+                    cell,
+                    prior: entered_face.map(|(axis, inward): (usize, i32)| {
+                        let mut adjacent = cell;
+                        adjacent[axis] -= inward;
+                        adjacent
+                    }),
                 });
             }
             if !preview && self.voxel(point).is_some() {
@@ -385,6 +407,10 @@ impl Arena {
                 break;
             }
             prior = Some(cell.to_array());
+            #[cfg(feature = "horizon-mesh-probe")]
+            {
+                entered_face = Some((axis, step[axis]));
+            }
             cell[axis] += step[axis];
             side[axis] += delta[axis];
         }
@@ -394,7 +420,7 @@ impl Arena {
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         #[cfg(feature = "horizon-mesh-probe")]
         if self.is_preview() {
-            return false;
+            return self.edit_stream(hit, place, head);
         }
         if place {
             let Some(p @ [x, y, z]) = hit.prior else {
@@ -423,6 +449,63 @@ impl Arena {
             self.set(hit.cell, None);
             self.persist(hit.cell);
         }
+        true
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn edit_stream(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        let Some(stream) = self.stream.as_ref() else {
+            return false;
+        };
+        let Some(overlay) = self.stream_edits.as_ref() else {
+            return false;
+        };
+        let target = if place {
+            let Some(adjacent) = hit.prior else {
+                return false;
+            };
+            adjacent
+        } else {
+            hit.cell
+        };
+        let current = self.voxel(target);
+        if !(0..=*Y.end()).contains(&target[1])
+            || !stream.contains(target)
+            || current.is_some() == place
+        {
+            return false;
+        }
+
+        let min = ORIGIN + IVec3::from_array(target).as_vec3() * BLOCK;
+        let max = min + Vec3::splat(BLOCK);
+        let under_player = head.x + RADIUS > min.x
+            && head.x - RADIUS < max.x
+            && head.z + RADIUS > min.z
+            && head.z - RADIUS < max.z;
+        let feet = head.y - 1.35;
+        // Don't place through the body or break a block the player may be
+        // standing on while the demo uses grounded stepping rather than gravity.
+        if under_player
+            && if place {
+                min.y < head.y + 0.45 && max.y > feet - BLOCK * 0.5
+            } else {
+                min.y <= feet + BLOCK * 0.5 && max.y >= feet - BLOCK
+            }
+        {
+            return false;
+        }
+        let after = place.then_some(3);
+        let base = stream.get(target);
+        if after != base && overlay.len() >= MAX_DEMO_EDITS && !overlay.contains_key(&target) {
+            return false;
+        }
+        let overlay = self.stream_edits.as_mut().expect("checked editable");
+        if after == base {
+            overlay.remove(&target);
+        } else {
+            overlay.insert(target, after);
+        }
+        self.mesh_cache.get_mut().dirty_block(target);
         true
     }
 
@@ -667,7 +750,65 @@ mod tests {
 
     #[cfg(feature = "horizon-mesh-probe")]
     #[test]
-    fn sample_button_is_edge_triggered_preserves_arena_and_never_edits_preview() {
+    fn place_and_break_past_the_old_edge_survives_tile_unload() {
+        use crate::preview_stream::tests::keep_up_with_player;
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        keep_up_with_player(scene.stream.as_mut().unwrap(), 60, 0);
+
+        let column = Arena::center([63, 3, 0]);
+        let position = column - Vec3::X * 1.6;
+        let view = (column - position + Vec3::NEG_Y * 1.25).normalize();
+        let hit = scene.hit(position, view).expect("aim reaches ground");
+        let target = hit.prior.expect("a block face was entered");
+        assert!(target[0] > 47);
+        assert_eq!(scene.voxel(target), None);
+        let mesh_before = scene.mesh();
+        assert!(scene.edit(hit, true, position));
+        assert_eq!(scene.voxel(target), Some(3));
+        assert_ne!(scene.mesh(), mesh_before);
+
+        keep_up_with_player(scene.stream.as_mut().unwrap(), -70, 0);
+        assert_eq!(scene.voxel(target), None, "outside the window");
+        keep_up_with_player(scene.stream.as_mut().unwrap(), 60, 0);
+        assert_eq!(scene.voxel(target), Some(3));
+
+        let ray = (Arena::center(target) - position).normalize();
+        let hit = scene.hit(position, ray).unwrap();
+        assert_eq!(hit.cell, target);
+        assert!(scene.edit(hit, false, position));
+        assert_eq!(scene.voxel(target), None);
+        assert_eq!(scene.mesh(), mesh_before);
+        assert!(scene.stream_edits.as_ref().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn stream_edits_protect_the_player_floor_and_unloaded_tiles() {
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        let player = Vec3::new(0.31, 0., 0.31);
+        let floor = scene.hit(player, Vec3::NEG_Y).unwrap();
+        assert_eq!(floor.cell, [0, -1, 0]);
+        assert!(!scene.edit(floor, true, player));
+        let floor = scene.hit(player, Vec3::NEG_Y).unwrap();
+        assert!(!scene.edit(floor, false, player));
+        assert_eq!(scene.voxel([0, -1, 0]), Some(2));
+        let unavailable = Hit {
+            cell: [111, -1, 1],
+            prior: Some([111, 0, 1]),
+        };
+        assert!(!scene.edit(unavailable, true, player));
+        assert!(scene.stream_edits.as_ref().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn sample_button_is_edge_triggered_and_preserves_arena_and_demo_separately() {
         let mut scene = Arena::default();
         let mut sample = SampleSwitch::new().unwrap();
         let cell = [1, 0, -6];
@@ -711,8 +852,8 @@ mod tests {
             cell: [0, 2, -8],
             prior: Some([0, 2, -7]),
         };
-        assert!(!scene.edit(hit, false, Vec3::ZERO));
-        assert_eq!(scene.voxel([0, 2, -8]), Some(3));
+        assert!(scene.edit(hit, false, Vec3::ZERO));
+        assert_eq!(scene.voxel([0, 2, -8]), None);
         assert!(
             !sample.update(Some(true), &mut scene),
             "held button must not repeat"
@@ -728,6 +869,13 @@ mod tests {
         assert!(!scene.is_preview());
         assert_eq!(scene.voxel(cell), Some(3));
         assert_eq!(scene.mesh(), arena_mesh);
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        assert_eq!(
+            scene.voxel([0, 2, -8]),
+            None,
+            "demo edit survives scene switch"
+        );
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
