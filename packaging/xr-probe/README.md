@@ -124,3 +124,27 @@ projection and reversed depth, through the Vulkan/OpenXR path tested in
 XR-02a. Shader reflection at build time provides the uniform offsets. The
 software GPU test checks that terrain pixels are present and that the hands'
 stereo parallax is preserved. It is not a headset performance benchmark.
+
+## XR-03a: local world playtest
+
+```bash
+XR_HORIZON_WORLD_PROBE=1 ./android/build-apk.sh out
+XR_HORIZON_WORLD_PROBE=1 ./build-frame.sh out
+cargo +1.95.0 test --locked --features horizon-world-probe
+```
+
+Open **Horizon XR World**. The version-3 APK uses the same package ID and
+requires the same signing key as XR-02a/b for an in-place update. On Linux
+use the ARM64 executable `horizon-xr-world-arm64`.
+
+- Left stick: walk in the direction you are looking, with natural strafing.
+- Right stick left/right: turn by 30° once per push.
+- Aim with your right hand: the targeted block is outlined.
+- Right trigger removes the target; left trigger places a stone block on
+  the selected face. The floor is protected; edits reset on app restart.
+- Movement is bounded by the voxel arena. Stick movement cannot cross a
+  solid block. Physical movement tracked by the headset is not blocked.
+
+The world is an original small in-memory test arena, with no external assets
+or downloads. The renderer uses Horizon's terrain shader; this is not yet a
+Java world, chunk streaming, the desktop game loop, persistence or multiplayer.

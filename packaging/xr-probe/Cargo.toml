@@ -15,6 +15,7 @@ crate-type = ["rlib", "cdylib"]
 [features]
 horizon-render-probe = ["dep:wgpu", "dep:pollster"]
 horizon-terrain-probe = ["horizon-render-probe"]
+horizon-world-probe = ["horizon-terrain-probe"]
 
 # Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
 [patch.crates-io]

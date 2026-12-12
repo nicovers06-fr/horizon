@@ -69,3 +69,18 @@ The Vulkan software test exercises both eyes, checks visible terrain and
 stereo parallax, and runs the image transfer under Khronos validation.
 Physical acceptance of XR-02b is separate. Next: connect the real chunk
 mesher and a local world/game loop, then test locomotion and basic interaction.
+
+## XR-03a checkpoint: local world playtest
+
+Nicolas confirmed XR-02b's first visible terrain stable on physical Quest 3.
+XR-03a adds an original bounded in-memory world with stick locomotion, snap
+turns, collision for virtual movement, controller targeting, and reversible
+block edits (not persistent). Head and controllers share the same world
+transform, while the OpenXR layer still submits runtime-local poses. The
+terrain is still rendered through Horizon's real opaque terrain shader;
+the terrain data, mesh generator and simulation are a small independent
+fixture, not the Java world's terrain or the full Horizon game.
+
+Next: validate controls on hardware, then connect a proper chunk loader and
+gameplay state, with local saves and the asset preparation path tracked
+separately.

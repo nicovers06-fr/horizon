@@ -1,0 +1,317 @@
+//! Bounded standalone playtest of XR input and the Horizon terrain renderer.
+//! This is an original in-memory arena, not the desktop game's save format.
+use std::collections::BTreeMap;
+
+use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
+
+const BLOCK: f32 = 0.62;
+pub(crate) const ORIGIN: Vec3 = Vec3::new(0., -1.35, 0.);
+const RADIUS: f32 = 0.19;
+const SPEED: f32 = 1.35;
+const X: std::ops::RangeInclusive<i32> = -6..=6;
+const Z: std::ops::RangeInclusive<i32> = -13..=3;
+const Y: std::ops::RangeInclusive<i32> = -1..=4;
+
+#[derive(Default)]
+pub(crate) struct Arena {
+    changes: BTreeMap<[i32; 3], Option<u16>>,
+}
+
+impl Arena {
+    pub(crate) fn mesh(&self) -> Vec<u8> {
+        crate::terrain::mesh_from(X, Y, Z, BLOCK, |p| self.voxel(p))
+    }
+
+    fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
+        if !X.contains(&x) || !Y.contains(&y) || !Z.contains(&z) {
+            return None;
+        }
+        if let Some(&v) = self.changes.get(&p) {
+            return v;
+        }
+        // Keep the walkable floor intact; the pattern and pillars act as reference points.
+        if y == -1 {
+            return Some(if x == -1 || x == 0 {
+                if z % 3 == 0 { 3 } else { 2 }
+            } else {
+                0
+            });
+        }
+        let edge = x == *X.start() || x == *X.end() || z == *Z.start() || z == *Z.end();
+        if edge && y < 2 {
+            return Some(3);
+        }
+        if z == -7 && ((x == -3 && y < 4) || (x == 2 && y < 3)) {
+            return Some(if x < 0 { 2 } else { 3 });
+        }
+        if (-5..=-4).contains(&z) && (-3..=-2).contains(&x) && y == 0 {
+            return Some(2);
+        }
+        None
+    }
+
+    fn clear(&self, position: Vec3) -> bool {
+        let local = position - ORIGIN;
+        let lo = ((local - Vec3::new(RADIUS, local.y, RADIUS)) / BLOCK)
+            .floor()
+            .as_ivec3();
+        let hi = ((local + Vec3::new(RADIUS, 0.45, RADIUS)) / BLOCK)
+            .floor()
+            .as_ivec3();
+        if !X.contains(&lo.x) || !X.contains(&hi.x) || !Z.contains(&lo.z) || !Z.contains(&hi.z) {
+            return false;
+        }
+        for x in lo.x..=hi.x {
+            for y in 0..=hi.y.min(*Y.end()) {
+                for z in lo.z..=hi.z {
+                    if self.voxel([x, y, z]).is_some() {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
+    pub(crate) fn hit(&self, origin: Vec3, ray: Vec3) -> Option<Hit> {
+        let ray = ray.try_normalize()?;
+        let grid = (origin - ORIGIN) / BLOCK;
+        let mut cell = grid.floor().as_ivec3();
+        let mut side = Vec3::splat(f32::INFINITY);
+        let mut delta = side;
+        let mut step = IVec3::ZERO;
+        for i in 0..3 {
+            if ray[i].abs() < 1e-6 {
+                continue;
+            }
+            step[i] = if ray[i] > 0. { 1 } else { -1 };
+            delta[i] = BLOCK / ray[i].abs();
+            let boundary = cell[i] as f32 + if step[i] > 0 { 1. } else { 0. };
+            side[i] = (boundary - grid[i]) * BLOCK / ray[i];
+        }
+        let mut prior = None;
+        for _ in 0..64 {
+            if self.voxel(cell.to_array()).is_some() {
+                return Some(Hit {
+                    cell: cell.to_array(),
+                    prior,
+                });
+            }
+            let axis = if side.x <= side.y && side.x <= side.z {
+                0
+            } else if side.y <= side.z {
+                1
+            } else {
+                2
+            };
+            if side[axis] > 5. {
+                break;
+            }
+            prior = Some(cell.to_array());
+            cell[axis] += step[axis];
+            side[axis] += delta[axis];
+        }
+        None
+    }
+
+    pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        if place {
+            let Some(p @ [x, y, z]) = hit.prior else {
+                return false;
+            };
+            if !X.contains(&x)
+                || !Z.contains(&z)
+                || !(0..=4).contains(&y)
+                || self.voxel(p).is_some()
+            {
+                return false;
+            }
+            // Never place a block through the player. Use the same collision predicate.
+            let previous = self.changes.insert(p, Some(3));
+            if !self.clear(head) {
+                match previous {
+                    Some(value) => {
+                        self.changes.insert(p, value);
+                    }
+                    None => {
+                        self.changes.remove(&p);
+                    }
+                }
+                return false;
+            }
+        } else {
+            if hit.cell[1] < 0 {
+                return false;
+            } // Immutable floor.
+            self.changes.insert(hit.cell, None);
+        }
+        true
+    }
+
+    pub(crate) fn center(cell: [i32; 3]) -> Vec3 {
+        ORIGIN + (IVec3::from_array(cell).as_vec3() + Vec3::splat(0.5)) * BLOCK
+    }
+}
+
+pub(crate) struct Hit {
+    pub(crate) cell: [i32; 3],
+    prior: Option<[i32; 3]>,
+}
+
+#[derive(Default)]
+pub(crate) struct Player {
+    yaw: f32,
+    offset: Vec3,
+    last_time: Option<i64>,
+    snap: bool,
+    editing: [bool; 2],
+    initialized: bool,
+}
+
+impl Player {
+    pub(crate) fn transform(&self) -> Mat4 {
+        Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.offset)
+    }
+
+    pub(crate) fn align(&mut self, eye: Vec3, forward: Vec3) {
+        let forward = horizontal(forward);
+        self.yaw = forward.x.atan2(-forward.z);
+        self.offset = -(Quat::from_rotation_y(self.yaw) * eye);
+        self.last_time = None;
+        self.snap = true;
+        self.initialized = true;
+    }
+
+    pub(crate) fn tick(
+        &mut self,
+        arena: &Arena,
+        eye: Vec3,
+        forward: Vec3,
+        axes: [Vec2; 2],
+        time: i64,
+        recenter: bool,
+    ) {
+        if !self.initialized || recenter {
+            self.align(eye, forward);
+        }
+        let dt = self.last_time.replace(time).map_or(0., |prev| {
+            time.saturating_sub(prev).clamp(0, 40_000_000) as f32 * 1.0e-9
+        });
+        let turn = axes[1].x;
+        if turn.abs() < 0.25 {
+            self.snap = false;
+        }
+        if turn.abs() > 0.70 && !self.snap {
+            let pivot = self.transform().transform_point3(eye);
+            self.yaw -= turn.signum() * std::f32::consts::FRAC_PI_6;
+            self.offset = pivot - Quat::from_rotation_y(self.yaw) * eye;
+            self.snap = true;
+        }
+        let direction = horizontal(self.transform().transform_vector3(forward));
+        let input = axes[0];
+        let strength = ((input.length().clamp(0., 1.) - 0.20) / 0.80).max(0.);
+        let input = input.try_normalize().unwrap_or(Vec2::ZERO) * strength;
+        let delta = (direction.cross(Vec3::Y) * input.x + direction * input.y) * SPEED * dt;
+        let mut position = self.transform().transform_point3(eye);
+        for d in [Vec3::X * delta.x, Vec3::Z * delta.z] {
+            if arena.clear(position + d) {
+                self.offset += d;
+                position += d;
+            }
+        }
+    }
+
+    pub(crate) fn edit_edges(&mut self, buttons: [bool; 2]) -> [bool; 2] {
+        let prior = std::mem::replace(&mut self.editing, buttons);
+        [buttons[0] && !prior[0], buttons[1] && !prior[1]]
+    }
+
+    pub(crate) fn pause(&mut self) {
+        self.last_time = None;
+        self.snap = true;
+        self.editing = [true; 2]; // A held trigger must be released after resuming.
+    }
+}
+
+fn horizontal(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, 0., v.z)
+        .try_normalize()
+        .unwrap_or(Vec3::NEG_Z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aligns_to_initial_heading_and_snap_turn_preserves_head_position() {
+        let arena = Arena::default();
+        let mut p = Player::default();
+        let eye = Vec3::new(2., 1.4, 1.);
+        p.tick(&arena, eye, Vec3::X, [Vec2::ZERO; 2], 0, false);
+        assert!(
+            p.transform()
+                .transform_point3(eye)
+                .abs_diff_eq(Vec3::ZERO, 1e-5)
+        );
+        assert!(
+            p.transform()
+                .transform_vector3(Vec3::X)
+                .abs_diff_eq(Vec3::NEG_Z, 1e-5)
+        );
+        p.tick(&arena, eye, Vec3::X, [Vec2::ZERO, Vec2::X], 1, false);
+        assert!(
+            p.transform()
+                .transform_point3(eye)
+                .abs_diff_eq(Vec3::ZERO, 1e-5)
+        );
+        let turn = p.yaw;
+        p.tick(&arena, eye, Vec3::X, [Vec2::ZERO, Vec2::X], 2, false);
+        assert_eq!(p.yaw, turn);
+    }
+
+    #[test]
+    fn stick_movement_obeys_world_boundary_and_pauses_cleanly() {
+        let arena = Arena::default();
+        let mut p = Player::default();
+        let input = [Vec2::Y, Vec2::ZERO];
+        for i in 0..300 {
+            p.tick(
+                &arena,
+                Vec3::ZERO,
+                Vec3::NEG_Z,
+                input,
+                i * 30_000_000,
+                false,
+            );
+        }
+        let at = p.transform().transform_point3(Vec3::ZERO);
+        assert!((-7.30..-7.15).contains(&at.z), "{at:?}");
+        p.pause();
+        p.tick(
+            &arena,
+            Vec3::ZERO,
+            Vec3::NEG_Z,
+            [Vec2::NEG_Y, Vec2::ZERO],
+            60_000_000_000,
+            false,
+        );
+        assert_eq!(at, p.transform().transform_point3(Vec3::ZERO));
+    }
+
+    #[test]
+    fn finds_block_faces_and_edits_without_damaging_floor() {
+        let mut arena = Arena::default();
+        let ray_start = Vec3::new(-1.5, 0., -0.5);
+        let hit = arena.hit(ray_start, Vec3::NEG_Z).unwrap();
+        assert_eq!(hit.cell, [-3, 2, -7]);
+        assert!(arena.edit(hit, false, Vec3::ZERO));
+        assert_eq!(arena.voxel([-3, 2, -7]), None);
+        let floor = arena.hit(Vec3::ZERO, Vec3::NEG_Y).unwrap();
+        assert!(!arena.edit(floor, false, Vec3::ZERO));
+        let floor = arena.hit(Vec3::new(1.5, 0., 0.), Vec3::NEG_Y).unwrap();
+        assert!(arena.edit(floor, true, Vec3::ZERO));
+        assert_eq!(arena.voxel([2, 0, 0]), Some(3));
+        assert!(arena.hit(Vec3::ZERO, Vec3::Y).is_none());
+    }
+}

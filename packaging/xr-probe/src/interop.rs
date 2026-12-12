@@ -236,6 +236,11 @@ impl<'a> Pass<'a> {
         })
     }
 
+    #[cfg(feature = "horizon-world-probe")]
+    pub(crate) fn set_world_mesh(&mut self, mesh: &[u8]) {
+        self.terrain.replace_mesh(&self.gpu.device, mesh);
+    }
+
     pub(crate) fn target(&self, format_vk: vk::Format, extent: vk::Extent2D) -> Result<Target<'a>> {
         ensure!(format(format_vk)? == self.format, "XR format changed");
         ensure!(
@@ -628,6 +633,12 @@ mod gpu_test {
     fn renders_both_eyes_and_copies_to_vulkan_images() {
         let graphics = Graphics::software_test_device().unwrap();
         let pass = Pass::new(&graphics, vk::Format::R8G8B8A8_UNORM).unwrap();
+        #[cfg(feature = "horizon-world-probe")]
+        let pass = {
+            let mut pass = pass;
+            pass.set_world_mesh(&crate::world::Arena::default().mesh());
+            pass
+        };
         let gpu = pass.gpu;
         let size = wgpu::Extent3d {
             width: 64,
@@ -669,13 +680,20 @@ mod gpu_test {
             let dst = unsafe { destination.as_hal::<Vulkan>().unwrap().raw_handle() };
             let vp = crate::math::projection(fov, 0.05, 100.)
                 * Mat4::from_translation(Vec3::new(-eye, 0., 0.));
+            #[cfg(feature = "horizon-world-probe")]
+            let anchor = crate::world::ORIGIN;
+            #[cfg(all(
+                feature = "horizon-terrain-probe",
+                not(feature = "horizon-world-probe")
+            ))]
+            let anchor = Vec3::new(-0.26, -1.35, -4.8);
             pass.draw(
                 &target,
                 dst.as_raw(),
                 vp,
                 &[cube],
                 #[cfg(feature = "horizon-terrain-probe")]
-                Some((Vec3::new(eye, 0., 0.), Vec3::new(-0.26, -1.35, -4.8))),
+                Some((Vec3::new(eye, 0., 0.), anchor)),
             )
             .unwrap();
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {

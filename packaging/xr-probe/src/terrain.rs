@@ -232,6 +232,16 @@ impl Terrain {
         }
     }
 
+    #[cfg(feature = "horizon-world-probe")]
+    pub(crate) fn replace_mesh(&mut self, device: &wgpu::Device, bytes: &[u8]) {
+        self.count = u32::try_from(bytes.len() / 24).expect("bounded world mesh");
+        self.mesh = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Horizon XR edited arena"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+    }
+
     pub(crate) fn stage(&self, queue: &wgpu::Queue, vp: Mat4, eye: Vec3, anchor: Vec3) {
         let mut globals = [0; SIZE];
         set(&mut globals, VIEW_PROJ, vp.to_cols_array());
@@ -320,6 +330,16 @@ fn voxel([x, y, z]: [i32; 3]) -> Option<u16> {
 }
 
 fn mesh() -> Vec<u8> {
+    mesh_from(-4..=4, -2..=3, -4..=4, 0.52, voxel)
+}
+
+pub(crate) fn mesh_from(
+    xs: std::ops::RangeInclusive<i32>,
+    ys: std::ops::RangeInclusive<i32>,
+    zs: std::ops::RangeInclusive<i32>,
+    step: f32,
+    voxel: impl Fn([i32; 3]) -> Option<u16>,
+) -> Vec<u8> {
     // Each face uses outward, CCW winding and omits the face of an internal voxel.
     const FACES: [([i32; 3], [[i32; 3]; 4], u8); 6] = [
         ([1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], 176),
@@ -342,11 +362,10 @@ fn mesh() -> Vec<u8> {
         ),
     ];
     const UV: [[u16; 2]; 4] = [[0, 32768], [0, 0], [32768, 0], [32768, 32768]];
-    const STEP: f32 = 0.52;
     let mut bytes = Vec::new();
-    for x in -4..=4 {
-        for y in -2..=3 {
-            for z in -4..=4 {
+    for x in xs {
+        for y in ys.clone() {
+            for z in zs.clone() {
                 let Some(layer) = voxel([x, y, z]) else {
                     continue;
                 };
@@ -361,7 +380,7 @@ fn mesh() -> Vec<u8> {
                     };
                     for i in [0, 1, 2, 0, 2, 3] {
                         for v in [x + corners[i][0], y + corners[i][1], z + corners[i][2]] {
-                            bytes.extend((v as f32 * STEP).to_le_bytes());
+                            bytes.extend((v as f32 * step).to_le_bytes());
                         }
                         for uv in UV[i] {
                             bytes.extend(uv.to_le_bytes());

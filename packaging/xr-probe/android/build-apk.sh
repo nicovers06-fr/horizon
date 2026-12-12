@@ -28,7 +28,15 @@ cd "$root"
 args=()
 manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
-if [[ ${XR_HORIZON_TERRAIN_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-world-probe)
+  manifest="$work/AndroidManifest.xml"
+  sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
+      -e 's/Horizon XR Probe/Horizon XR World/' \
+      -e 's/versionCode="1"/versionCode="3"/' \
+      -e 's/versionName="0.1.0"/versionName="0.3.0"/' "$root/android/AndroidManifest.xml" > "$manifest"
+  apk=horizon-xr-world-debug.apk
+elif [[ ${XR_HORIZON_TERRAIN_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-terrain-probe)
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \

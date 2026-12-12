@@ -6,6 +6,8 @@ mod math;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
 mod vulkan;
+#[cfg(feature = "horizon-world-probe")]
+mod world;
 
 use std::time::Duration;
 
@@ -94,6 +96,11 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
     let format = select_format(&session.enumerate_swapchain_formats()?)?;
     let pass = Pass::new(&graphics, format)?;
+    #[cfg(feature = "horizon-world-probe")]
+    let (mut pass, mut arena, mut player) =
+        (pass, world::Arena::default(), world::Player::default());
+    #[cfg(feature = "horizon-world-probe")]
+    pass.set_world_mesh(&arena.mesh());
     #[cfg(feature = "horizon-render-probe")]
     info(format_args!(
         "XR-02: Horizon world lines on OpenXR Vulkan queue"
@@ -109,11 +116,18 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     let mut exit_requested = None;
     #[cfg(not(feature = "horizon-terrain-probe"))]
     let mut center = Vec3::new(0.0, 0.0, -2.0);
-    #[cfg(feature = "horizon-terrain-probe")]
+    #[cfg(all(
+        feature = "horizon-terrain-probe",
+        not(feature = "horizon-world-probe")
+    ))]
     let mut center = Vec3::new(-0.26, -1.35, -4.8);
-    #[cfg(feature = "horizon-terrain-probe")]
+    #[cfg(all(
+        feature = "horizon-terrain-probe",
+        not(feature = "horizon-world-probe")
+    ))]
     let mut place_terrain = true;
     let mut pending_recenter = None;
+    #[cfg(not(feature = "horizon-world-probe"))]
     let mut last_pressed = false;
     let mut frame_count: u64 = 0;
     loop {
@@ -123,6 +137,10 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                     let state = e.state();
                     info(format_args!("OpenXR session: {state:?}"));
                     focused = state == xr::SessionState::FOCUSED;
+                    #[cfg(feature = "horizon-world-probe")]
+                    if !focused {
+                        player.pause();
+                    }
                     match state {
                         xr::SessionState::READY if !running => {
                             session.begin(STEREO)?;
@@ -171,6 +189,8 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
         stream.begin()?;
         let time = state.predicted_display_time;
         if !state.should_render {
+            #[cfg(feature = "horizon-world-probe")]
+            player.pause();
             stream.end(time, blend, &[])?;
             continue;
         }
@@ -180,6 +200,8 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                 xr::ViewStateFlags::POSITION_VALID | xr::ViewStateFlags::ORIENTATION_VALID,
             ) || eyes_now.len() != 2
             {
+                #[cfg(feature = "horizon-world-probe")]
+                player.pause();
                 return Ok(None);
             }
             let hands = if focused {
@@ -187,34 +209,82 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
             } else {
                 [Hand::default(), Hand::default()]
             };
-            let pressed = hands.iter().all(|h| h.pressed);
-            let recenter = pending_recenter
-                .is_some_and(|change| time.as_nanos() >= change.as_nanos())
-                || pressed && !last_pressed;
-            #[cfg(feature = "horizon-terrain-probe")]
-            let recenter = recenter || std::mem::take(&mut place_terrain);
-            if recenter {
+            #[cfg(not(feature = "horizon-world-probe"))]
+            {
+                let pressed = hands.iter().all(|h| h.pressed);
+                let recenter = pending_recenter
+                    .is_some_and(|change| time.as_nanos() >= change.as_nanos())
+                    || pressed && !last_pressed;
+                #[cfg(feature = "horizon-terrain-probe")]
+                let recenter = recenter || std::mem::take(&mut place_terrain);
+                if recenter {
+                    let left = math::pose(eyes_now[0].pose);
+                    let right = math::pose(eyes_now[1].pose);
+                    let midpoint = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
+                    let forward = -left.z_axis.truncate();
+                    let horizontal = Vec3::new(forward.x, 0.0, forward.z)
+                        .try_normalize()
+                        .unwrap_or(Vec3::NEG_Z);
+                    #[cfg(not(feature = "horizon-terrain-probe"))]
+                    {
+                        center = midpoint + horizontal * 2.0;
+                    }
+                    #[cfg(feature = "horizon-terrain-probe")]
+                    {
+                        center = midpoint + horizontal * 4.8 + Vec3::new(-0.26, -1.35, 0.);
+                    }
+                    pending_recenter = None;
+                    info(format_args!("Probe recentered"));
+                }
+                last_pressed = pressed;
+            }
+            #[cfg(feature = "horizon-world-probe")]
+            let (tracking, highlight) = {
                 let left = math::pose(eyes_now[0].pose);
                 let right = math::pose(eyes_now[1].pose);
                 let midpoint = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
                 let forward = -left.z_axis.truncate();
-                let horizontal = Vec3::new(forward.x, 0.0, forward.z)
-                    .try_normalize()
-                    .unwrap_or(Vec3::NEG_Z);
-                #[cfg(not(feature = "horizon-terrain-probe"))]
-                {
-                    center = midpoint + horizontal * 2.0;
+                let recenter =
+                    pending_recenter.is_some_and(|change| time.as_nanos() >= change.as_nanos());
+                if recenter {
+                    pending_recenter = None;
                 }
-                #[cfg(feature = "horizon-terrain-probe")]
+                player.tick(
+                    &arena,
+                    midpoint,
+                    forward,
+                    [hands[0].axis, hands[1].axis],
+                    time.as_nanos(),
+                    recenter,
+                );
+                let tracking = player.transform();
+                let world_head = tracking.transform_point3(midpoint);
+                let aim = hands[1]
+                    .aim
+                    .or(hands[0].aim)
+                    .map(|p| tracking * math::pose(p));
+                let hit = |arena: &world::Arena| {
+                    aim.and_then(|m| arena.hit(m.w_axis.truncate(), -m.z_axis.truncate()))
+                };
+                // Both hands use the same visible right-hand aim. In a one-controller
+                // profile the available aim is used instead.
+                let [place, remove] = player.edit_edges([hands[0].pressed, hands[1].pressed]);
+                if focused
+                    && place != remove
+                    && let Some(h) = hit(&arena)
+                    && arena.edit(h, place, world_head)
                 {
-                    center = midpoint + horizontal * 4.8 + Vec3::new(-0.26, -1.35, 0.);
+                    pass.set_world_mesh(&arena.mesh());
                 }
-                pending_recenter = None;
-                info(format_args!("Probe recentered"));
-            }
-            last_pressed = pressed;
+                let highlight = hit(&arena).map(|h| world::Arena::center(h.cell));
+                (tracking, highlight)
+            };
+            #[cfg(feature = "horizon-world-probe")]
+            let center = world::ORIGIN;
             for (eye, view) in eyes.iter_mut().zip(&eyes_now) {
                 let eye_pose = math::pose(view.pose);
+                #[cfg(feature = "horizon-world-probe")]
+                let eye_pose = tracking * eye_pose;
                 let vp = math::projection(view.fov, 0.05, 100.) * eye_pose.inverse();
                 let mut cubes = Vec::with_capacity(3);
                 #[cfg(not(feature = "horizon-terrain-probe"))]
@@ -229,11 +299,19 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                             (0, false) => [1., 0.25, 0.5, 1.],
                             _ => [0.25, 0.65, 1., 1.],
                         };
-                        cubes.push(Cube {
-                            model: math::pose(p) * Mat4::from_scale(Vec3::splat(0.10)),
-                            color,
-                        });
+                        let model = math::pose(p) * Mat4::from_scale(Vec3::splat(0.10));
+                        #[cfg(feature = "horizon-world-probe")]
+                        let model = tracking * model;
+                        cubes.push(Cube { model, color });
                     }
+                }
+                #[cfg(feature = "horizon-world-probe")]
+                if let Some(position) = highlight {
+                    cubes.push(Cube {
+                        model: Mat4::from_translation(position)
+                            * Mat4::from_scale(Vec3::splat(0.63)),
+                        color: [1., 0.91, 0.48, 1.],
+                    });
                 }
                 eye.draw(
                     &pass,
@@ -401,6 +479,10 @@ impl<'a> Eye<'a> {
 struct Hand {
     pose: Option<xr::Posef>,
     pressed: bool,
+    #[cfg(feature = "horizon-world-probe")]
+    axis: glam::Vec2,
+    #[cfg(feature = "horizon-world-probe")]
+    aim: Option<xr::Posef>,
 }
 
 struct Controls {
@@ -409,6 +491,12 @@ struct Controls {
     select: xr::Action<bool>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
+    #[cfg(feature = "horizon-world-probe")]
+    axes: xr::Action<xr::Vector2f>,
+    #[cfg(feature = "horizon-world-probe")]
+    aim: xr::Action<xr::Posef>,
+    #[cfg(feature = "horizon-world-probe")]
+    aim_spaces: [xr::Space; 2],
 }
 
 impl Controls {
@@ -425,6 +513,10 @@ impl Controls {
         ];
         let pose = set.create_action::<xr::Posef>("grip", "Controller grip", &users)?;
         let select = set.create_action::<bool>("select", "Test trigger", &users)?;
+        #[cfg(feature = "horizon-world-probe")]
+        let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
+        #[cfg(feature = "horizon-world-probe")]
+        let aim = set.create_action::<xr::Posef>("aim", "Block pointer", &users)?;
         for (profile, button) in [
             (
                 "/interaction_profiles/khr/simple_controller",
@@ -460,6 +552,23 @@ impl Controls {
                     ]
                 })
                 .collect::<Vec<_>>();
+            #[cfg(feature = "horizon-world-probe")]
+            let bindings = {
+                let mut bindings = bindings;
+                for name in names {
+                    bindings.push(xr::Binding::new(
+                        &aim,
+                        instance.string_to_path(&format!("{name}/input/aim/pose"))?,
+                    ));
+                    if !profile.starts_with("/interaction_profiles/khr/") {
+                        bindings.push(xr::Binding::new(
+                            &axes,
+                            instance.string_to_path(&format!("{name}/input/thumbstick"))?,
+                        ));
+                    }
+                }
+                bindings
+            };
             match instance
                 .suggest_interaction_profile_bindings(instance.string_to_path(profile)?, &bindings)
             {
@@ -475,12 +584,23 @@ impl Controls {
             pose.create_space(session, users[0], xr::Posef::IDENTITY)?,
             pose.create_space(session, users[1], xr::Posef::IDENTITY)?,
         ];
+        #[cfg(feature = "horizon-world-probe")]
+        let aim_spaces = [
+            aim.create_space(session, users[0], xr::Posef::IDENTITY)?,
+            aim.create_space(session, users[1], xr::Posef::IDENTITY)?,
+        ];
         Ok(Self {
             set,
             pose,
             select,
             users,
             spaces,
+            #[cfg(feature = "horizon-world-probe")]
+            axes,
+            #[cfg(feature = "horizon-world-probe")]
+            aim,
+            #[cfg(feature = "horizon-world-probe")]
+            aim_spaces,
         })
     }
 
@@ -499,6 +619,29 @@ impl Controls {
         }
         let mut hands = [Hand::default(), Hand::default()];
         for (i, hand) in hands.iter_mut().enumerate() {
+            #[cfg(feature = "horizon-world-probe")]
+            {
+                let axis = self.axes.state(session, self.users[i])?;
+                if axis.is_active
+                    && axis.current_state.x.is_finite()
+                    && axis.current_state.y.is_finite()
+                {
+                    hand.axis = glam::Vec2::new(
+                        axis.current_state.x.clamp(-1., 1.),
+                        axis.current_state.y.clamp(-1., 1.),
+                    );
+                }
+                if self.aim.is_active(session, self.users[i])? {
+                    let location = self.aim_spaces[i].locate(local, time)?;
+                    hand.aim = location
+                        .location_flags
+                        .contains(
+                            xr::SpaceLocationFlags::POSITION_VALID
+                                | xr::SpaceLocationFlags::ORIENTATION_VALID,
+                        )
+                        .then_some(location.pose);
+                }
+            }
             if self.pose.is_active(session, self.users[i])? {
                 let location = self.spaces[i].locate(local, time)?;
                 hand.pose = location
