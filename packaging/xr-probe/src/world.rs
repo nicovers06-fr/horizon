@@ -409,6 +409,36 @@ impl Arena {
         })
     }
 
+    /// The log cue uses the same face as the edit, not a second projection.
+    /// Keep a full outline over partial models where a full face could lie.
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn selection(&self, hit: &Hit) -> Option<crate::vulkan::Cube> {
+        if self.build_block != Block::OakLog
+            || self
+                .voxel(hit.cell)
+                .is_some_and(crate::preview_shapes::is_partial)
+            || (self.is_preview() && self.stream_edits.is_none())
+        {
+            return self.highlight(hit.cell);
+        }
+        let Some(face) = hit.placement_face() else {
+            return self.highlight(hit.cell);
+        };
+        let direction = Vec3::from_array(face.direction());
+        let center = Self::center(hit.cell) + direction * (BLOCK * 0.5 + 0.004);
+        let mut size = Vec3::splat(BLOCK * 0.93);
+        size[face.axis()] = 0.001;
+        let color = if face.axis() == 1 {
+            [1., 0.86, 0.32, 1.]
+        } else {
+            [0.26, 0.93, 1., 1.]
+        };
+        Some(crate::vulkan::Cube {
+            model: Mat4::from_scale_rotation_translation(size, Quat::IDENTITY, center),
+            color,
+        })
+    }
+
     /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
     pub(crate) fn hit(&self, origin: Vec3, ray: Vec3) -> Option<Hit> {
         let ray = ray.try_normalize()?;
@@ -497,7 +527,9 @@ impl Arena {
             // against the same collision predicate; only queue accepted edits.
             let previous = self.voxel(p);
             #[cfg(feature = "horizon-mesh-probe")]
-            let material = self.build_block.material(hit.cell, p);
+            let material = self
+                .build_block
+                .material(hit.placement_face().map(PlacementFace::axis).unwrap_or(1));
             #[cfg(not(feature = "horizon-mesh-probe"))]
             let material = 3;
             self.set(p, Some(material));
@@ -561,7 +593,10 @@ impl Arena {
         {
             return false;
         }
-        let after = place.then(|| self.build_block.material(hit.cell, target));
+        let after = place.then(|| {
+            self.build_block
+                .material(hit.placement_face().map(PlacementFace::axis).unwrap_or(1))
+        });
         let base = stream.get(target);
         if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
             return false;
@@ -614,6 +649,39 @@ impl Arena {
 pub(crate) struct Hit {
     pub(crate) cell: [i32; 3],
     prior: Option<[i32; 3]>,
+}
+
+#[cfg(feature = "horizon-mesh-probe")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlacementFace {
+    axis: usize,
+    sign: i32,
+}
+#[cfg(feature = "horizon-mesh-probe")]
+impl PlacementFace {
+    pub(crate) fn axis(self) -> usize {
+        self.axis
+    }
+
+    fn direction(self) -> [f32; 3] {
+        let mut value = [0.; 3];
+        value[self.axis] = self.sign as f32;
+        value
+    }
+}
+#[cfg(feature = "horizon-mesh-probe")]
+impl Hit {
+    pub(crate) fn placement_face(&self) -> Option<PlacementFace> {
+        let prior = self.prior?;
+        let delta: [i32; 3] = std::array::from_fn(|i| prior[i] - self.cell[i]);
+        let axis = delta.iter().position(|&n| n != 0)?;
+        (delta[axis].abs() == 1 && delta.iter().filter(|&&n| n != 0).count() == 1).then_some(
+            PlacementFace {
+                axis,
+                sign: delta[axis],
+            },
+        )
+    }
 }
 
 #[derive(Default)]
@@ -970,6 +1038,52 @@ mod tests {
                 .unwrap()
                 .as_nanos(),
         ))
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn phone_pitch_and_clicked_face_agree_for_logs_in_streamed_terrain() {
+        use crate::preview_registry::{LOG_Y, LOG_Z};
+        let root = demo_test_dir("stream-log-axis");
+        let regions = root.join("region");
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        scene.select_build_block(Block::OakLog);
+        let cell = [0, 0, 0];
+        let center = Arena::center(cell);
+        let player = Vec3::new(-1.5, 0., 0.5);
+        // Downward phone look selects the floor top, then level look selects
+        // the exposed south side of the placed log, on the same saved map.
+        let top = scene
+            .hit(
+                center + Vec3::new(0.0, 1.0, 0.75),
+                Vec3::new(0., -1.31, -0.75),
+            )
+            .unwrap();
+        assert_eq!(top.prior, Some(cell));
+        assert_eq!(top.placement_face().unwrap().axis(), 1);
+        let outline = scene.selection(&top).unwrap().model;
+        assert!(outline.y_axis.length() < outline.x_axis.length() * 0.01);
+        assert!(scene.edit(top, true, player));
+        let side = scene.hit(center + Vec3::Z, Vec3::NEG_Z).unwrap();
+        assert_eq!(side.prior, Some([0, 0, 1]));
+        assert_eq!(side.placement_face().unwrap().axis(), 2);
+        let outline = scene.selection(&side).unwrap().model;
+        assert!(outline.z_axis.length() < outline.x_axis.length() * 0.01);
+        assert!(scene.edit(side, true, player));
+        drop(scene);
+        drop(sample);
+        let mut reloaded = Arena::default();
+        let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
+        sample.update(Some(false), &mut reloaded);
+        assert!(sample.update(Some(true), &mut reloaded));
+        assert_eq!(reloaded.voxel(cell), Some(LOG_Y));
+        assert_eq!(reloaded.voxel([0, 0, 1]), Some(LOG_Z));
+        drop(reloaded);
+        drop(sample);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(feature = "horizon-mesh-probe")]

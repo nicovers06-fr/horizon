@@ -550,6 +550,12 @@ pub fn run(
                 }
                 let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
                 #[cfg(feature = "horizon-mesh-probe")]
+                let highlight = if inventory.block() == Some(build_palette::Block::OakLog) {
+                    hit(&arena).as_ref().and_then(|h| arena.selection(h))
+                } else {
+                    highlight
+                };
+                #[cfg(feature = "horizon-mesh-probe")]
                 let highlight = if inventory.open { None } else { highlight };
                 (tracking, highlight)
             };

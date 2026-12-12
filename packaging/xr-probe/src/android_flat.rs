@@ -15,6 +15,7 @@ use jni::{
 };
 
 use crate::{
+    build_palette::Block,
     flat_controls::{Action, Controls, Layout},
     flat_surface::android_surface_target,
     interop::WorldLines,
@@ -310,13 +311,22 @@ pub(crate) fn run(
         if scene.demo_save_fault() && (switched || !old_save_fault) {
             crate::android_preview::demo_save_fault(app);
         }
-        let target = if inventory.open {
-            None
+        let target_hit = (!inventory.open).then(|| scene.hit(eye, forward)).flatten();
+        let log_axis = if block == Some(Block::OakLog) {
+            target_hit
+                .as_ref()
+                .and_then(|hit| hit.placement_face())
+                .map(|face| face.axis())
         } else {
-            scene
-                .hit(eye, forward)
-                .and_then(|hit| scene.highlight(hit.cell))
+            None
         };
+        let target = target_hit.as_ref().and_then(|hit| {
+            if block == Some(Block::OakLog) {
+                scene.selection(hit)
+            } else {
+                scene.highlight(hit.cell)
+            }
+        });
         if dirty {
             r.terrain.replace_mesh(&r.device, &scene.mesh());
         }
@@ -324,7 +334,7 @@ pub(crate) fn run(
             &layout,
             &controls,
             (eye, forward),
-            target,
+            (target, log_axis),
             scene.is_preview(),
             (&inventory, cursor),
         )? {
@@ -401,7 +411,7 @@ impl Renderer {
         layout: &Layout,
         controls: &Controls,
         (eye, aim): (Vec3, Vec3),
-        target: Option<Cube>,
+        (target, log_axis): (Option<Cube>, Option<usize>),
         preview: bool,
         inventory: (&Inventory, Option<Vec2>),
     ) -> Result<bool> {
@@ -436,7 +446,7 @@ impl Renderer {
             &self.queue,
             layout,
             controls,
-            target.is_some(),
+            (target.is_some(), log_axis),
             preview,
             inventory,
         );
@@ -566,7 +576,7 @@ impl Hud {
         queue: &wgpu::Queue,
         layout: &Layout,
         controls: &Controls,
-        target: bool,
+        (target, log_axis): (bool, Option<usize>),
         preview: bool,
         (inventory, cursor): (&Inventory, Option<Vec2>),
     ) -> u32 {
@@ -673,6 +683,25 @@ impl Hud {
             let to = center + direction * br * 0.21;
             mesh.line(from, to, br * 0.046, PANEL);
             mesh.line(from, to, br * 0.023, col);
+        }
+        if let Some(axis) = log_axis {
+            let at = center + Vec2::new(-br * 0.52, br * 0.36);
+            mesh.rect(at, Vec2::new(br * 1.04, br * 0.34), PANEL);
+            let name = if axis == 1 { "VERT" } else { "HORIZ" };
+            let ink = if axis == 1 {
+                [1., 0.86, 0.32, 1.]
+            } else {
+                [0.26, 0.93, 1., 1.]
+            };
+            let px = br * 0.047;
+            let text_x = at.x + (br * 1.04 - name.len() as f32 * 4. * px) * 0.5;
+            crate::inventory_text::draw(
+                name,
+                Vec2::new(text_x, at.y + br * 0.05),
+                px,
+                ink,
+                &mut |p, size, color| mesh.rect(p, size, color),
+            );
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));
         mesh.verts.len() as u32

@@ -596,3 +596,11 @@ vertical against a top or bottom, horizontal against a side. The palette uses
 canonical oak log states and the oak planks block without bundling game assets.
 Both editable scenes save the wood; the inventory and terrain readers still
 accept older save versions. The existing generator and input are unchanged.
+
+### 0.22.1: Read log placement direction before placing
+
+When holding an oak log, the aimed cube face is outlined in gold for
+vertical or blue for horizontal placement. The phone also labels the
+predicted axis at the reticle. Both feedback and placement use the same
+clicked face. Cut ends have brighter wood and more distinct rings. The
+block state and save formats are unchanged.

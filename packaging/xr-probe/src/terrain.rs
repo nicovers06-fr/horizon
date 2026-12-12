@@ -300,15 +300,32 @@ fn sprites() -> Vec<u8> {
                     1 => [144, 91, 56],
                     2 => [146, 97, 63],
                     4 => {
-                        let grain = ((x * 19 + (y / 5) * 7) % 31) as i32;
-                        [86 + grain, 53 + grain / 2, 29 + grain / 3]
+                        // Long, darker seams parallel to the baked log axis.
+                        let seam = (x + (y / 7) % 2) % 6;
+                        match seam {
+                            0 => [55, 33, 17],
+                            1 => [78, 47, 24],
+                            _ => [104, 67, 35],
+                        }
                     }
                     5 => {
-                        let d = (x.abs_diff(7) + y.abs_diff(8)) as i32;
-                        let rings = if d % 4 < 2 { 25 } else { 0 };
-                        [163 + rings, 105 + rings, 55 + rings / 2]
+                        // Bright cut wood and dark concentric rings, with a
+                        // bark rim so the end stays discernible on a phone.
+                        let dx = x as f32 - 7.2;
+                        let dy = y as f32 - 7.7;
+                        let radius = (dx * dx + dy * dy).sqrt();
+                        if x == 0 || y == 0 || x == 15 || y == 15 {
+                            [76, 48, 25]
+                        } else if radius < 0.9
+                            || (radius > 1.8 && radius < 2.8)
+                            || (radius > 4.3 && radius < 5.4)
+                            || (radius > 6.7 && radius < 7.7)
+                        {
+                            [144, 84, 40]
+                        } else {
+                            [220, 172, 103]
+                        }
                     }
-
                     6 => {
                         let course = y / 4;
                         if y % 4 == 0 || (x + course * 5) % 16 == 0 {
