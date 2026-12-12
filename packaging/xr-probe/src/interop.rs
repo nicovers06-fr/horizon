@@ -132,10 +132,7 @@ pub(crate) fn format(format: vk::Format) -> Result<wgpu::TextureFormat> {
 pub(crate) struct Pass<'a> {
     gpu: &'a Gpu,
     format: wgpu::TextureFormat,
-    pipeline: wgpu::RenderPipeline,
-    group: wgpu::BindGroup,
-    globals: wgpu::Buffer,
-    lines: wgpu::Buffer,
+    lines: WorldLines,
     copy: CopyPass<'a>,
     #[cfg(feature = "horizon-terrain-probe")]
     terrain: crate::terrain::Terrain,
@@ -160,63 +157,7 @@ impl<'a> Pass<'a> {
         let format = format(raw_format)?;
         let device = &gpu.device;
         let checks = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(LABEL),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let constants = [("FRAME_LINEAR", if format.is_srgb() { 1. } else { 0. })];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(LABEL),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 32,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32],
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            #[cfg(not(feature = "horizon-terrain-probe"))]
-            depth_stencil: None,
-            #[cfg(feature = "horizon-terrain-probe")]
-            depth_stencil: Some(crate::terrain::depth_state(false)),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_line"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &constants,
-                    ..Default::default()
-                },
-                targets: &[Some(format.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let buffer = |size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(LABEL),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let globals = buffer(80, wgpu::BufferUsages::UNIFORM);
-        let lines = buffer(6 * 12 * 32, wgpu::BufferUsages::VERTEX);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(LABEL),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
+        let lines = WorldLines::new(device, format);
         #[cfg(feature = "horizon-terrain-probe")]
         let terrain = crate::terrain::Terrain::new(device, &gpu.queue, format);
         if let Some(error) = pollster::block_on(checks.pop()) {
@@ -226,9 +167,6 @@ impl<'a> Pass<'a> {
         Ok(Self {
             gpu,
             format,
-            pipeline,
-            group,
-            globals,
             lines,
             copy: CopyPass::new(graphics)?,
             #[cfg(feature = "horizon-terrain-probe")]
@@ -314,10 +252,6 @@ impl<'a> Pass<'a> {
         if let Some(anchor) = terrain_anchor {
             self.terrain.stage(queue, vp, eye_origin, anchor);
         }
-        // Horizon's line shader slightly shrinks endpoints toward the eye
-        // to avoid depth fighting. Its contract is eye-relative coordinates;
-        // scaling absolute world positions instead drifts toward world zero.
-        let line_vp = vp * Mat4::from_translation(eye_origin);
         let clear = wgpu::Color {
             r: 0.02,
             g: 0.035,
@@ -335,25 +269,13 @@ impl<'a> Pass<'a> {
         } else {
             clear
         };
-        let mut data = [0; 80];
-        for (dest, v) in data
-            .chunks_exact_mut(4)
-            .zip(line_vp.to_cols_array().into_iter().chain([
-                target.extent.width as f32,
-                target.extent.height as f32,
-                0.,
-                0.,
-            ]))
-        {
-            dest.copy_from_slice(&v.to_le_bytes());
-        }
-        queue.write_buffer(&self.globals, 0, &data);
-        let mut data = [0; 6 * 12 * 32];
-        let line_count = write_lines(cubes, eye_origin, &mut data);
-        if line_count != 0 {
-            queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);
-        }
-
+        let line_count = self.lines.stage(
+            queue,
+            vp,
+            eye_origin,
+            [target.extent.width, target.extent.height],
+            cubes,
+        );
         let view = target.texture.create_view(&Default::default());
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(LABEL) });
@@ -384,10 +306,7 @@ impl<'a> Pass<'a> {
             if terrain_anchor.is_some() {
                 self.terrain.draw(&mut pass);
             }
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.group, &[]);
-            pass.set_vertex_buffer(0, self.lines.slice(..));
-            pass.draw(0..4, 0..line_count);
+            self.lines.draw(&mut pass, line_count);
         }
         encoder.transition_resources(
             std::iter::empty(),
@@ -407,6 +326,129 @@ impl<'a> Pass<'a> {
         // SAFETY: acquired XR image, completed and transitioned wgpu source,
         // identical format/size, no concurrent accesses to the shared queue.
         unsafe { self.copy.copy(target, vk::Image::from_raw(destination)) }
+    }
+}
+
+/// Shared depth-tested, eye-relative line pass for OpenXR and the phone view.
+pub(crate) struct WorldLines {
+    pipeline: wgpu::RenderPipeline,
+    group: wgpu::BindGroup,
+    globals: wgpu::Buffer,
+    lines: wgpu::Buffer,
+}
+
+impl WorldLines {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(LABEL),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let constants = [("FRAME_LINEAR", if format.is_srgb() { 1. } else { 0. })];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(LABEL),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_line"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 32,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32],
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            #[cfg(not(feature = "horizon-terrain-probe"))]
+            depth_stencil: None,
+            #[cfg(feature = "horizon-terrain-probe")]
+            depth_stencil: Some(crate::terrain::depth_state(false)),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_line"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let buffer = |size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(LABEL),
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let globals = buffer(80, wgpu::BufferUsages::UNIFORM);
+        let lines = buffer(6 * 12 * 32, wgpu::BufferUsages::VERTEX);
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(LABEL),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        Self {
+            pipeline,
+            group,
+            globals,
+            lines,
+        }
+    }
+
+    pub(crate) fn stage(
+        &self,
+        queue: &wgpu::Queue,
+        vp: Mat4,
+        eye_origin: Vec3,
+        extent: [u32; 2],
+        cubes: &[Cube],
+    ) -> u32 {
+        if cubes.is_empty() {
+            return 0;
+        }
+        // Horizon's line shader slightly shrinks endpoints toward the eye
+        // to avoid depth fighting. Its contract is eye-relative coordinates;
+        // scaling absolute world positions instead drifts toward world zero.
+        let line_vp = vp * Mat4::from_translation(eye_origin);
+        let mut data = [0; 80];
+        for (dest, v) in data
+            .chunks_exact_mut(4)
+            .zip(line_vp.to_cols_array().into_iter().chain([
+                extent[0] as f32,
+                extent[1] as f32,
+                0.,
+                0.,
+            ]))
+        {
+            dest.copy_from_slice(&v.to_le_bytes());
+        }
+        queue.write_buffer(&self.globals, 0, &data);
+        let mut data = [0; 6 * 12 * 32];
+        let line_count = write_lines(cubes, eye_origin, &mut data);
+        if line_count != 0 {
+            queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);
+        }
+
+        line_count
+    }
+
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, line_count: u32) {
+        if line_count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_vertex_buffer(0, self.lines.slice(..));
+        pass.draw(0..4, 0..line_count);
     }
 }
 

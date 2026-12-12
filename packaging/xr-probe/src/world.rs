@@ -342,16 +342,29 @@ impl Arena {
         })
     }
 
-    pub(crate) fn highlight(&self, cell: [i32; 3]) -> Option<Vec3> {
+    pub(crate) fn highlight(&self, cell: [i32; 3]) -> Option<crate::vulkan::Cube> {
+        let _material = self.voxel(cell)?;
+        let center = Self::center(cell);
+        let full = Vec3::splat(BLOCK);
         #[cfg(feature = "horizon-mesh-probe")]
-        if self
-            .voxel(cell)
-            .is_some_and(crate::preview_shapes::is_partial)
-        {
-            // The probe's outline is cube-only; do not draw a false bounding box.
-            return None;
-        }
-        Some(Self::center(cell))
+        let (center, full) = match _material {
+            crate::preview_shapes::SLAB_BOTTOM => {
+                (center - Vec3::Y * BLOCK * 0.25, full.with_y(BLOCK * 0.5))
+            }
+            crate::preview_shapes::SLAB_TOP => {
+                (center + Vec3::Y * BLOCK * 0.25, full.with_y(BLOCK * 0.5))
+            }
+            // Stairs keep the selection box of their owning voxel.
+            _ => (center, full),
+        };
+        Some(crate::vulkan::Cube {
+            model: Mat4::from_scale_rotation_translation(
+                full + Vec3::splat(0.01),
+                Quat::IDENTITY,
+                center,
+            ),
+            color: [1., 0.91, 0.48, 1.],
+        })
     }
 
     /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
@@ -778,7 +791,18 @@ mod tests {
         let ray = (Arena::center(target) - position).normalize();
         let hit = scene.hit(position, ray).unwrap();
         assert_eq!(hit.cell, target);
+        let outline = scene
+            .highlight(hit.cell)
+            .expect("placed block has an outline");
+        assert!(
+            outline
+                .model
+                .transform_point3(Vec3::ZERO)
+                .abs_diff_eq(Arena::center(target), 1e-5)
+        );
         assert!(scene.edit(hit, false, position));
+        assert!(scene.highlight(target).is_none());
+        assert_ne!(scene.hit(position, ray).map(|h| h.cell), Some(target));
         assert_eq!(scene.voxel(target), None);
         assert_eq!(scene.mesh(), mesh_before);
         assert!(scene.stream_edits.as_ref().unwrap().is_empty());

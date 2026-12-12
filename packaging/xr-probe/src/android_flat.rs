@@ -17,7 +17,9 @@ use jni::{
 use crate::{
     flat_controls::{Action, Controls, Layout},
     flat_surface::android_surface_target,
+    interop::WorldLines,
     terrain::{DEPTH, SKY, Terrain, reverse},
+    vulkan::Cube,
     world::{Arena, ORIGIN, Player, SampleSwitch},
 };
 
@@ -230,7 +232,9 @@ pub(crate) fn run(
         {
             dirty |= scene.edit(hit, place, eye);
         }
-        let can_target = scene.hit(eye, forward).is_some();
+        let target = scene
+            .hit(eye, forward)
+            .and_then(|hit| scene.highlight(hit.cell));
         if dirty {
             r.terrain.replace_mesh(&r.device, &scene.mesh());
         }
@@ -238,7 +242,8 @@ pub(crate) fn run(
             &layout,
             &controls,
             (eye, forward),
-            [can_target, scene.is_preview()],
+            target,
+            scene.is_preview(),
         )? {
             renderer = None;
         }
@@ -261,6 +266,7 @@ struct Renderer {
     terrain: Terrain,
     depth: wgpu::TextureView,
     hud: Hud,
+    lines: WorldLines,
 }
 
 impl Renderer {
@@ -293,6 +299,7 @@ impl Renderer {
         terrain.replace_mesh(&device, &scene.mesh());
         let depth = depth(&device, width, height);
         let hud = Hud::new(&device, config.format);
+        let lines = WorldLines::new(&device, config.format);
         Ok(Self {
             surface,
             window,
@@ -302,6 +309,7 @@ impl Renderer {
             terrain,
             depth,
             hud,
+            lines,
         })
     }
 
@@ -310,7 +318,8 @@ impl Renderer {
         layout: &Layout,
         controls: &Controls,
         (eye, aim): (Vec3, Vec3),
-        [target, preview]: [bool; 2],
+        target: Option<Cube>,
+        preview: bool,
     ) -> Result<bool> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
         if (w, h) != (self.config.width, self.config.height) {
@@ -336,9 +345,12 @@ impl Renderer {
         let p = Mat4::perspective_rh(62_f32.to_radians(), w as f32 / h as f32, 0.055, 96.);
         let vp = reverse(p * Mat4::look_to_rh(eye, aim, Vec3::Y));
         self.terrain.stage(&self.queue, vp, eye, ORIGIN);
+        let line_count = self
+            .lines
+            .stage(&self.queue, vp, eye, [w, h], target.as_slice());
         let count = self
             .hud
-            .upload(&self.queue, layout, controls, target, preview);
+            .upload(&self.queue, layout, controls, target.is_some(), preview);
 
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -360,6 +372,7 @@ impl Renderer {
                 ..Default::default()
             });
             self.terrain.draw(&mut pass);
+            self.lines.draw(&mut pass, line_count);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

@@ -518,3 +518,10 @@ read-only and the arena keeps its separate existing save.
 To test on a phone, open Mountain, aim at the ground several blocks
 ahead and tap **+**, then aim at the new block and tap **−**. On a
 headset use the left and right triggers as in the arena.
+
+### 0.16.1: A visible block selection on Android phones
+
+The phone now draws the same depth-tested, eye-relative selection outline as
+OpenXR. It follows the ray used by the break/place buttons and updates after an
+edit; aiming at empty space removes the outline. Slabs show their own height;
+stairs show the selected voxel. Saves and input mapping are unchanged.

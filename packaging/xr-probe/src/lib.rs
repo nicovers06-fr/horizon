@@ -453,12 +453,8 @@ pub fn run(
                     }
                 }
                 #[cfg(feature = "horizon-world-probe")]
-                if let Some(position) = highlight {
-                    cubes.push(Cube {
-                        model: Mat4::from_translation(position)
-                            * Mat4::from_scale(Vec3::splat(0.63)),
-                        color: [1., 0.91, 0.48, 1.],
-                    });
+                if let Some(outline) = highlight {
+                    cubes.push(outline);
                 }
                 #[cfg(feature = "horizon-chunk-probe")]
                 for marker in 0..storage_fault {
