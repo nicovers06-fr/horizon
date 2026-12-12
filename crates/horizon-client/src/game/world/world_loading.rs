@@ -57,8 +57,30 @@ impl WorldRequest {
         create: Option<&horizon_client::title::WorldOptions>,
         rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
     ) -> Result<Self> {
-        Ok(Self {
-            save_root: std::env::current_dir()?.join("saves").join(folder),
+        let save_root = std::env::current_dir()?.join("saves").join(folder);
+        Ok(Self::at_root(
+            save_root,
+            folder,
+            name,
+            seed,
+            creative,
+            create,
+            rule_registry,
+        ))
+    }
+
+    /// The host resolves the world path before starting any loader threads.
+    pub(super) fn at_root(
+        save_root: PathBuf,
+        folder: &str,
+        name: Option<&str>,
+        seed: Option<i64>,
+        creative: bool,
+        create: Option<&horizon_client::title::WorldOptions>,
+        rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
+    ) -> Self {
+        Self {
+            save_root,
             folder: folder.to_owned(),
             name: name.map(str::to_owned),
             seed,
@@ -66,7 +88,7 @@ impl WorldRequest {
             create: create.cloned(),
             rule_registry,
             owner: None,
-        })
+        }
     }
 
     /// The account this world opens under (`IntegratedServer.getSingleplayerProfile`):

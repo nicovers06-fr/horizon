@@ -831,3 +831,11 @@ start or package an integrated server. That crate still pulls
 the reusable client library must select the same Winit native activity
 backend as the desktop game's Android build configuration, even when
 `horizon-client` is absent from the dependency graph.
+
+The native client's solo bootstrap now resolves a single save path before
+starting its worker. The world loader and mod-side server configs use that
+same path; the desktop uses it for the local resource pack and icon. The
+worker returns the game-controlled local `Pipe` and the existing stop/save
+handle without starting or connecting a desktop window itself. The XR host
+still needs its own resource startup and session wiring; this refactor does
+not add an embedded server to the APK.
