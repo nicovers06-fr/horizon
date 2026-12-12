@@ -76,7 +76,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec4f };
             quad(corners.map(|p| panel.wrist.point(p)), color);
         };
         if panel.paused {
-            crate::pause_panel::paint("Y POUR REPRENDRE", &mut paint);
+            crate::pause_panel::paint("Y POUR REPRENDRE", panel.stats, &mut paint);
         } else if inventory.open {
             inventory.panel(panel.hover, panel.cursor, &mut paint);
         } else {

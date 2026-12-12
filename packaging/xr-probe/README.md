@@ -709,3 +709,13 @@ edit blocks or switch worlds; headset tracking remains active. Press **Y**
 again in VR, or touch the pause card on the phone to resume. The game keeps
 its current position and inventory. Steam Frame uses runtime remapping
 for the Touch binding until its native controls are added.
+
+### 0.28.0: Local frame pacing in the pause card
+
+Walk for around ten seconds in the same scene, then pause. Both Android
+touch and OpenXR show the app's submission rate in FPS and the 95th
+percentile interval between consecutive submissions in milliseconds. The
+window is the last 480 intervals (at least 30 before showing numbers).
+It excludes paused and background time and resets on scene change or resume.
+It measures application pacing, not panel refresh, GPU time or compositor
+reprojection. No record is stored or sent, and no PC or ADB is needed.

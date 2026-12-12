@@ -988,6 +988,7 @@ impl Wrist {
 
 pub(crate) struct VrPanel {
     pub(crate) paused: bool,
+    pub(crate) stats: Option<crate::frame_stats::Summary>,
     pub(crate) wrist: Wrist,
     pub(crate) hover: Option<usize>,
     pub(crate) cursor: Option<Vec2>,
@@ -999,9 +1000,10 @@ fn wrist_bar_slot(slot: usize) -> Vec2 {
 }
 
 impl VrPanel {
-    pub(crate) fn pause(wrist: Wrist) -> Self {
+    pub(crate) fn pause(wrist: Wrist, stats: Option<crate::frame_stats::Summary>) -> Self {
         Self {
             paused: true,
+            stats,
             wrist,
             hover: None,
             cursor: None,
@@ -1031,6 +1033,7 @@ impl VrPanel {
         }
         let panel = Self {
             paused: false,
+            stats: None,
             wrist,
             hover,
             cursor: None,

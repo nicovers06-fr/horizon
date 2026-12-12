@@ -131,6 +131,8 @@ pub(crate) fn run(
     let mut controls = Controls::default();
     let mut paused = false;
     let mut pause_changed = false;
+    let mut frames = crate::frame_stats::FrameStats::default();
+    let mut pause_summary = None;
     let mut inventory_fault_reported = false;
     let mut aimed_bench = false;
     let mut inv_pointer = None;
@@ -169,6 +171,7 @@ pub(crate) fn run(
                     _ => {}
                 }
                 if !has_window || !focused || !resumed {
+                    frames.clear();
                     controls.clear();
                     inv_pointer = None;
                     cursor = None;
@@ -214,6 +217,10 @@ pub(crate) fn run(
                             && !pause_changed
                         {
                             paused = !paused;
+                            if paused {
+                                pause_summary = frames.summary();
+                            }
+                            frames.clear();
                             pause_changed = true;
                             controls.clear();
                             player.pause();
@@ -318,6 +325,9 @@ pub(crate) fn run(
         let switched = sample.update(Some(false), &mut scene)
             | (toggle && sample.update(Some(true), &mut scene));
         let reset = home || switched;
+        if reset {
+            frames.clear();
+        }
         let mut dirty = switched;
         if reset {
             yaw = 0.;
@@ -383,15 +393,24 @@ pub(crate) fn run(
         if dirty {
             r.terrain.replace_mesh(&r.device, &scene.mesh());
         }
-        if !r.draw(
+        let modal = if paused { Some(pause_summary) } else { None };
+        match r.draw(
             &layout,
             &controls,
             (eye, forward),
             (target, log_axis, aimed_bench),
             scene.is_preview(),
-            (&inventory, cursor, paused),
+            (&inventory, cursor, modal),
         )? {
-            renderer = None;
+            FrameOutcome::Presented if !paused && !inventory.open => {
+                frames.submitted(Instant::now())
+            }
+            FrameOutcome::Skipped => {}
+            FrameOutcome::Recreate => {
+                frames.clear();
+                renderer = None;
+            }
+            _ => frames.clear(),
         }
     }
     Ok(())
@@ -401,6 +420,16 @@ fn dimensions(window: &NativeWindow) -> Option<(u32, u32)> {
     let (w, h) = (window.width(), window.height());
     (w > 0 && h > 0).then_some((w as u32, h as u32))
 }
+
+enum FrameOutcome {
+    Presented,
+    Skipped,
+    Interrupted,
+    Recreate,
+}
+
+type PauseSummary = Option<Option<crate::frame_stats::Summary>>;
+type UiState<'a> = (&'a Inventory, Option<Vec2>, PauseSummary);
 
 struct Renderer {
     // Drop surface first; the retained NativeWindow owns the raw handle.
@@ -466,8 +495,8 @@ impl Renderer {
         (eye, aim): (Vec3, Vec3),
         (target, log_axis, aimed_bench): (Option<Cube>, Option<usize>, bool),
         preview: bool,
-        inventory: (&Inventory, Option<Vec2>, bool),
-    ) -> Result<bool> {
+        inventory: UiState<'_>,
+    ) -> Result<FrameOutcome> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
         if (w, h) != (self.config.width, self.config.height) {
             self.config.width = w;
@@ -478,14 +507,18 @@ impl Renderer {
         use wgpu::CurrentSurfaceTexture::*;
         let frame = match self.surface.get_current_texture() {
             Success(f) | Suboptimal(f) => f,
-            Timeout | Occluded => {
+            Timeout => {
                 std::thread::sleep(Duration::from_millis(16));
-                return Ok(true);
+                return Ok(FrameOutcome::Skipped);
             }
-            Lost => return Ok(false),
+            Occluded => {
+                std::thread::sleep(Duration::from_millis(16));
+                return Ok(FrameOutcome::Interrupted);
+            }
+            Lost => return Ok(FrameOutcome::Recreate),
             Outdated => {
                 self.surface.configure(&self.device, &self.config);
-                return Ok(true);
+                return Ok(FrameOutcome::Interrupted);
             }
             Validation => anyhow::bail!("phone Vulkan surface validation failed"),
         };
@@ -537,7 +570,7 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
-        Ok(true)
+        Ok(FrameOutcome::Presented)
     }
 }
 
@@ -631,7 +664,7 @@ impl Hud {
         controls: &Controls,
         (target, log_axis, aimed_bench): (bool, Option<usize>, bool),
         preview: bool,
-        (inventory, cursor, paused): (&Inventory, Option<Vec2>, bool),
+        (inventory, cursor, pause_summary): UiState<'_>,
     ) -> u32 {
         const WHITE: [f32; 4] = [1., 1., 1., 0.93];
         const PANEL: [f32; 4] = [0.015, 0.023, 0.04, 0.72];
@@ -640,10 +673,10 @@ impl Hud {
             size: layout.size,
             verts: Vec::with_capacity(2400),
         };
-        if paused {
+        if let Some(summary) = pause_summary {
             mesh.rect(Vec2::ZERO, layout.size, [0.02, 0.02, 0.02, 0.55]);
             let (origin, scale) = layout.panel();
-            crate::pause_panel::paint("TOUCHER POUR REPRENDRE", &mut |at, size, color| {
+            crate::pause_panel::paint("TOUCHER POUR REPRENDRE", summary, &mut |at, size, color| {
                 mesh.rect(origin + at * scale, size * scale, color)
             });
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));

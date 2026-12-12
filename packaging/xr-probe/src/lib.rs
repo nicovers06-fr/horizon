@@ -26,6 +26,8 @@ mod demo_save;
 mod flat_controls;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
 mod flat_surface;
+#[cfg(feature = "horizon-mesh-probe")]
+mod frame_stats;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 #[cfg(feature = "horizon-mesh-probe")]
@@ -307,6 +309,8 @@ fn run_traced(
     #[cfg(feature = "horizon-mesh-probe")]
     let (mut pause_edge, mut pause_anchor) = (inventory::Edge::default(), None);
     #[cfg(feature = "horizon-mesh-probe")]
+    let (mut frames, mut pause_summary) = (frame_stats::FrameStats::default(), None);
+    #[cfg(feature = "horizon-mesh-probe")]
     let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
         Err(error) => {
@@ -363,6 +367,7 @@ fn run_traced(
                         {
                             inventory_edge.update(None);
                             pause_edge.update(None);
+                            frames.clear();
                             pointer_edge.update(None);
                             cycle_edge.update(None);
                             block_edit_ready = false;
@@ -444,6 +449,7 @@ fn run_traced(
             {
                 inventory_edge.update(None);
                 pause_edge.update(None);
+                frames.clear();
                 pointer_edge.update(None);
                 cycle_edge.update(None);
                 block_edit_ready = false;
@@ -471,6 +477,7 @@ fn run_traced(
                 {
                     inventory_edge.update(None);
                     pause_edge.update(None);
+                    frames.clear();
                     pointer_edge.update(None);
                     cycle_edge.update(None);
                     block_edit_ready = false;
@@ -523,12 +530,14 @@ fn run_traced(
             #[cfg(feature = "horizon-mesh-probe")]
             if pause_changed {
                 if pause_anchor.take().is_none() {
+                    pause_summary = frames.summary();
                     let tracking = player.transform();
                     let left = tracking * math::pose(eyes_now[0].pose);
                     let right = tracking * math::pose(eyes_now[1].pose);
                     let head = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
                     pause_anchor = Some(inventory::Wrist::in_front(head, -left.z_axis.truncate()));
                 }
+                frames.clear();
                 pointer_edge.update(None);
                 block_edit_ready = false;
                 player.pause();
@@ -595,6 +604,7 @@ fn run_traced(
                         )
                     });
                     if switched {
+                        frames.clear();
                         player.pause();
                         pass.set_world_mesh(&arena.mesh());
                         info(format_args!("Switched Horizon XR scene"));
@@ -638,7 +648,7 @@ fn run_traced(
                 let can_edit = {
                     let mut can_edit = can_edit;
                     if let Some(anchor) = pause_anchor {
-                        wrist_panel = Some(inventory::VrPanel::pause(anchor));
+                        wrist_panel = Some(inventory::VrPanel::pause(anchor, pause_summary));
                         can_edit = false;
                     } else if pause_changed {
                         can_edit = false;
@@ -654,6 +664,7 @@ fn run_traced(
                         if let Some(wrist) = wrist {
                             let mut panel = inventory::VrPanel {
                                 paused: false,
+                                stats: None,
                                 wrist,
                                 hover: None,
                                 cursor: None,
@@ -827,6 +838,12 @@ fn run_traced(
                 }
                 startup = Startup::Complete;
                 frame_count += 1;
+                #[cfg(feature = "horizon-mesh-probe")]
+                if focused && pause_anchor.is_none() && !inventory.open {
+                    frames.submitted(std::time::Instant::now());
+                } else {
+                    frames.clear();
+                }
                 if frame_count == 1 || frame_count.is_multiple_of(900) {
                     info(format_args!("Stereo submissions: {frame_count}"));
                 }
