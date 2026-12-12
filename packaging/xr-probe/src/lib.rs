@@ -25,6 +25,8 @@ mod interop;
 #[cfg(feature = "horizon-mesh-probe")]
 mod inventory;
 #[cfg(feature = "horizon-mesh-probe")]
+mod inventory_save;
+#[cfg(feature = "horizon-mesh-probe")]
 mod inventory_text;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
@@ -39,6 +41,8 @@ mod preview_shapes;
 mod preview_stream;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_zip;
+#[cfg(feature = "horizon-mesh-probe")]
+mod private_save;
 #[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
@@ -216,7 +220,7 @@ pub fn run(
         }
     };
     #[cfg(feature = "horizon-mesh-probe")]
-    let mut inventory = inventory::Inventory::default();
+    let mut inventory = inventory::Inventory::with_storage(demo_path.as_deref());
     #[cfg(feature = "horizon-mesh-probe")]
     let (mut inventory_edge, mut pointer_edge, mut cycle_edge) = (
         inventory::Edge::default(),

@@ -1,13 +1,13 @@
 //! Private save for the generated demo only. Never opens Anvil region files.
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    fs::File,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
+use crate::private_save;
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{FlockOperation, flock};
 
 pub(crate) type Edits = BTreeMap<[i32; 3], Option<u16>>;
 pub(crate) const MAX_EDITS: usize = 8192;
@@ -29,16 +29,7 @@ impl Store {
     pub(crate) fn open(arena_regions: &Path) -> Result<(Self, Edits)> {
         let root = arena_regions.parent().context("missing XR data parent")?;
         let dir = root.join("generated-demo");
-        fs::create_dir_all(&dir)?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("edits.lock"))?;
-        flock(&lock, FlockOperation::NonBlockingLockExclusive)
-            .map_err(io::Error::from)
-            .context("lock generated demo save")?;
+        let lock = private_save::lock(&dir, "edits.lock")?;
         let edits = match File::open(dir.join(FILE)) {
             Ok(file) => {
                 let mut bytes = Vec::new();
@@ -55,15 +46,6 @@ impl Store {
     /// committed save intact, even when Android stops the process without Drop.
     pub(crate) fn commit(&self, edits: &Edits) -> Result<()> {
         ensure!(edits.len() <= MAX_EDITS, "too many generated demo edits");
-        let dir = File::open(&self.dir)?;
-        let target = self.dir.join(FILE);
-        let temp = self.dir.join(TEMP);
-        match fs::remove_file(&temp) {
-            Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-        let mut file = File::create_new(&temp)?;
         let mut bytes = Vec::with_capacity(HEADER + edits.len() * RECORD);
         bytes.extend_from_slice(V2);
         bytes.extend_from_slice(&(edits.len() as u32).to_le_bytes());
@@ -79,18 +61,7 @@ impl Store {
                 _ => anyhow::bail!("unsupported generated demo edit material"),
             });
         }
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, target)?;
-        if let Err(error) = dir.sync_all() {
-            // Rename has already committed the visible snapshot. Don't roll
-            // memory back to an older state than the on-disk file.
-            crate::info(format_args!(
-                "Generated demo directory sync failed: {error}"
-            ));
-        }
-        Ok(())
+        private_save::write(&self.dir, FILE, TEMP, &bytes)
     }
 }
 

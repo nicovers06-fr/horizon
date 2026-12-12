@@ -94,6 +94,7 @@ pub(crate) fn run(
         log::warn!("Horizon Android preview rejected: {error:#}");
     }
     let mut sample = SampleSwitch::with_storage(save.as_deref())?;
+    let mut inventory = Inventory::with_storage(save.as_deref());
     if !scene.is_preview()
         && let Some(save) = save
         && let Err((_, error)) = scene.load(save)
@@ -102,7 +103,7 @@ pub(crate) fn run(
     }
     let mut player = Player::default();
     let mut controls = Controls::default();
-    let mut inventory = Inventory::default();
+    let mut inventory_fault_reported = false;
     let mut inv_pointer = None;
     let mut cursor = None;
     let mut renderer: Option<Renderer> = None;
@@ -256,6 +257,10 @@ pub(crate) fn run(
         };
         if !active {
             continue;
+        }
+        if inventory.storage_failed() && !inventory_fault_reported {
+            crate::android_preview::inventory_save_fault(app);
+            inventory_fault_reported = true;
         }
         let now = Instant::now();
         let delta = now.duration_since(last).as_secs_f32().min(0.04);

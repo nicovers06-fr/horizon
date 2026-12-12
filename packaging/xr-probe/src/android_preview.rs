@@ -195,6 +195,16 @@ pub(crate) fn demo_save_fault(app: &AndroidApp) {
     });
 }
 
+pub(crate) fn inventory_save_fault(app: &AndroidApp) {
+    toast(app, |french| {
+        if french {
+            "Sauvegarde du sac indisponible · contenu protégé"
+        } else {
+            "Inventory save unavailable · contents protected"
+        }
+    });
+}
+
 fn toast(app: &AndroidApp, message: impl FnOnce(bool) -> &'static str + Send + 'static) {
     let owned = app.clone();
     app.run_on_java_main_thread(Box::new(move || {

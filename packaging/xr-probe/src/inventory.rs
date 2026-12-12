@@ -2,7 +2,11 @@
 //! adapters turn finger positions and a controller ray into the same slot ids.
 use glam::{Mat4, Vec2, Vec3};
 
-use crate::build_palette::Block;
+use crate::{
+    build_palette::Block,
+    inventory_save::{Snapshot, Store},
+};
+use anyhow::Context;
 
 #[path = "../../../crates/horizon-client/src/creative_layout.rs"]
 mod layout;
@@ -62,6 +66,8 @@ pub(crate) struct Inventory {
     keyboard: bool,
     // The slot vacated by a hotbar click, available to return its item on close.
     source: Option<usize>,
+    save: Option<Store>,
+    failed: bool,
 }
 impl Default for Inventory {
     fn default() -> Self {
@@ -85,20 +91,115 @@ impl Default for Inventory {
             query: String::new(),
             keyboard: false,
             source: None,
+            save: None,
+            failed: false,
         }
     }
 }
 
 impl Inventory {
+    pub(crate) fn with_storage(path: Option<&std::path::Path>) -> Self {
+        let mut inventory = Self::default();
+        match path
+            .context("private inventory path unavailable")
+            .and_then(Store::open)
+        {
+            Ok((save, snapshot)) => {
+                inventory.save = Some(save);
+                if let Some(snapshot) = snapshot {
+                    inventory.hotbar = snapshot.hotbar;
+                    inventory.storage = snapshot.storage;
+                    inventory.active = snapshot.active;
+                }
+            }
+            Err(error) => {
+                inventory.failed = true;
+                crate::info(format_args!(
+                    "Creative inventory save unavailable: {error:#}"
+                ));
+            }
+        }
+        inventory
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn storage_failed(&self) -> bool {
+        self.failed
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let mut snap = Snapshot {
+            hotbar: self.hotbar,
+            storage: self.storage,
+            active: self.active,
+        };
+        // A genuine item temporarily held on the cursor belongs to its
+        // reserved vacant slot after a crash. Catalogue copies aren't saved
+        // until they are deposited.
+        if let (Some(slot), Some(block)) = (self.source, self.held) {
+            let at = if slot < 9 {
+                &mut snap.hotbar[slot]
+            } else {
+                &mut snap.storage[slot - 9]
+            };
+            if at.is_none() {
+                *at = Some(block);
+            }
+        }
+        snap
+    }
+
+    fn transact(&mut self, action: impl FnOnce(&mut Self)) {
+        let prior = self.snapshot();
+        let live = (
+            self.hotbar,
+            self.storage,
+            self.active,
+            self.held,
+            self.source,
+        );
+        action(self);
+        let next = self.snapshot();
+        if prior == next {
+            return;
+        }
+        if let Some(save) = &self.save
+            && !self.failed
+        {
+            match save.commit(next) {
+                Ok(()) => return,
+                Err(error) => {
+                    self.failed = true;
+                    crate::info(format_args!(
+                        "Creative inventory change not saved: {error:#}"
+                    ));
+                }
+            }
+        }
+        // Unavailable storage still allows using the current kit and changing
+        // its active slot for the session, but not silently changing contents.
+        if self.failed && (prior.hotbar != next.hotbar || prior.storage != next.storage) {
+            (
+                self.hotbar,
+                self.storage,
+                self.active,
+                self.held,
+                self.source,
+            ) = live;
+        }
+    }
+
     pub(crate) fn block(&self) -> Option<Block> {
         self.hotbar[self.active]
     }
 
     pub(crate) fn cycle(&mut self) {
-        self.active = (1..=9)
-            .map(|d| (self.active + d) % 9)
-            .find(|&slot| self.hotbar[slot].is_some())
-            .unwrap_or(self.active);
+        self.transact(|inventory| {
+            inventory.active = (1..=9)
+                .map(|d| (inventory.active + d) % 9)
+                .find(|&slot| inventory.hotbar[slot].is_some())
+                .unwrap_or(inventory.active);
+        });
     }
 
     pub(crate) fn toggle(&mut self) {
@@ -155,6 +256,10 @@ impl Inventory {
     }
 
     pub(crate) fn press(&mut self, slot: usize) {
+        self.transact(|inventory| inventory.apply_press(slot));
+    }
+
+    fn apply_press(&mut self, slot: usize) {
         if slot == ICON || (slot == CLOSE && self.open) {
             self.toggle();
             return;
@@ -382,6 +487,15 @@ impl Inventory {
             let p = i as f32;
             emit(Vec2::new(179. + p, 6. + p), Vec2::splat(1.3), [1.; 4]);
             emit(Vec2::new(185. - p, 6. + p), Vec2::splat(1.3), [1.; 4]);
+        }
+        if self.failed {
+            text(
+                "SAUV OFF",
+                Vec2::new(9., 131.),
+                0.75,
+                [0.61, 0.05, 0.05, 1.],
+                emit,
+            );
         }
         if let Some(cursor) = cursor {
             if let Some(held) = self.held {
@@ -627,6 +741,92 @@ mod tests {
         i.toggle();
         assert_eq!(i.hotbar[0], Some(Block::Dirt));
         assert_eq!(i.hotbar[3], Some(Block::Stone));
+    }
+
+    fn kit_test_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "horizon-kit-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ))
+    }
+
+    #[test]
+    fn kit_restarts_with_storage_hotbar_active_and_recovered_cursor() {
+        let root = kit_test_dir("restart");
+        let regions = root.join("region");
+        let demo = root.join("generated-demo");
+        std::fs::create_dir_all(&demo).unwrap();
+        let other_save = demo.join("edits-v1.bin");
+        std::fs::write(&other_save, b"separate terrain").unwrap();
+        {
+            let mut i = Inventory::with_storage(Some(&regions));
+            assert!(!i.failed);
+            let busy = Inventory::with_storage(Some(&regions));
+            assert!(busy.failed);
+            i.toggle();
+            i.press(layout::DISPLAY + 1);
+            i.press(8);
+            i.press(TAB_PLAYER);
+            i.press(2);
+            i.press(35);
+            i.toggle();
+            i.press(8);
+            i.toggle();
+            i.press(35); // Process can disappear with the item on the cursor.
+            assert_eq!(i.storage[26], None);
+            assert_eq!(i.held, Some(Block::Grass));
+        }
+        let i = Inventory::with_storage(Some(&regions));
+        assert_eq!(i.active, 8);
+        assert_eq!(i.hotbar[8], Some(Block::Dirt));
+        assert_eq!(i.hotbar[2], None);
+        assert_eq!(i.storage[26], Some(Block::Grass));
+        assert!(i.held.is_none());
+        assert_eq!(std::fs::read(other_save).unwrap(), b"separate terrain");
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn corrupt_kit_remains_intact_and_protects_contents() {
+        let root = kit_test_dir("corrupt");
+        let dir = root.join("player-kit");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("inventory.bin");
+        std::fs::write(&file, b"HZKIT001broken").unwrap();
+        let mut i = Inventory::with_storage(Some(&root.join("region")));
+        assert!(i.failed);
+        i.toggle();
+        i.press(layout::DISPLAY + 1);
+        i.press(8);
+        assert_eq!(i.hotbar[8], None);
+        assert_eq!(std::fs::read(file).unwrap(), b"HZKIT001broken");
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn write_error_rolls_back_deposit_and_keeps_previous_snapshot() {
+        let root = kit_test_dir("write");
+        let regions = root.join("region");
+        let dir = root.join("player-kit");
+        let mut i = Inventory::with_storage(Some(&regions));
+        i.press(1);
+        let file = dir.join("inventory.bin");
+        let previous = std::fs::read(&file).unwrap();
+        std::fs::create_dir(dir.join("inventory.tmp")).unwrap();
+        i.toggle();
+        i.press(layout::DISPLAY + 1);
+        i.press(8);
+        assert!(i.failed);
+        assert_eq!(i.hotbar[8], None);
+        assert_eq!(std::fs::read(file).unwrap(), previous);
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

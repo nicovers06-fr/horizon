@@ -577,3 +577,13 @@ Touch and the right-hand VR ray share the same selection and hit regions.
 The demo still has three blocks; the full desktop resource catalogue, item
 stacks, crafting, desktop skin and persistent player inventory are not
 included. No existing world save is migrated or changed.
+
+### 0.21.0: Keep the creative kit between sessions
+
+The nine hotbar slots, 27 storage cells and selected position are saved
+automatically on-device. Dropping an item onto a slot commits it before
+the screen updates. If the process closes while an item picked from your
+own kit is on the cursor, it returns to its reserved slot; a catalogue
+copy that was never deposited is not saved. A locked or corrupt kit is
+not overwritten. Arena terrain, generated-world edits and imported maps
+keep their existing storage paths and formats.
