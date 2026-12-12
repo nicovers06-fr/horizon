@@ -17,6 +17,7 @@ horizon-render-probe = ["dep:wgpu", "dep:pollster"]
 horizon-terrain-probe = ["horizon-render-probe"]
 horizon-world-probe = ["horizon-terrain-probe"]
 horizon-chunk-probe = ["horizon-world-probe", "dep:horizon-world", "dep:horizon-core", "dep:rustix"]
+horizon-mesh-probe = ["horizon-chunk-probe", "dep:horizon-assets", "dep:bytemuck"]
 
 # Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
 [patch.crates-io]
@@ -24,6 +25,8 @@ wgpu-hal = { path = "../../third_party/wgpu-hal" }
 naga = { path = "../../third_party/naga" }
 
 [dependencies]
+bytemuck = { version = "1.24", optional = true }
+horizon-assets = { path = "../../crates/horizon-assets", optional = true }
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"], optional = true }
 horizon-core = { path = "../../crates/horizon-core", optional = true }
 horizon-world = { path = "../../crates/horizon-world", optional = true }

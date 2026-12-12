@@ -123,3 +123,16 @@ valid file path could not start its writer. Use rustix's native flock on
 Android and Linux instead, keeping a nonblocking exclusive lock and not
 changing any save locations or region bytes. Diagnostics distinguish
 missing directory, writer initialization and region reading.
+
+## XR-03c: Shared terrain geometry and chunk remeshing
+
+With 0.4.2, Nicolas confirmed the save round trip on Quest 3. This build
+shares Horizon's cuboid model baker and the desktop mesher's terrain
+vertex type, without linking the desktop window or full client. It replaces
+hand-authored face coordinates and ad-hoc vertex packing in the arena mesh.
+The arena now caches each column's CPU geometry and invalidates touched
+edge neighbors. Tests cover signed block addressing, exposed faces across
+a chunk boundary, outward winding, save compatibility and stereo output.
+The GPU buffer is still uploaded together; complete registry-driven meshing,
+world loading/streaming and physical-device input/performance validation
+are separate milestones.

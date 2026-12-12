@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
+#[cfg(feature = "horizon-mesh-probe")]
+mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
 #[cfg(feature = "horizon-render-probe")]

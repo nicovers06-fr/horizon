@@ -577,6 +577,7 @@ dependencies = [
 name = "horizon-assets"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "flate2",
  "horizon-core",
  "log",
@@ -658,8 +659,10 @@ dependencies = [
  "android_logger",
  "anyhow",
  "ash",
+ "bytemuck",
  "ctrlc",
  "glam",
+ "horizon-assets",
  "horizon-core",
  "horizon-world",
  "log",

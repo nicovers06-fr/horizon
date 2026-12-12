@@ -201,3 +201,27 @@ still appears, report how many orange wireframe cubes you see: one means
 the private path is missing; two indicate the save writer could not start;
 three indicate existing region data could not be read. All three are
 non-writing modes and leave existing files intact.
+
+## XR-03c: shared model baking and per-column mesh cache (0.5.0)
+
+```bash
+XR_HORIZON_MESH_PROBE=1 ./android/build-apk.sh out
+XR_HORIZON_MESH_PROBE=1 ./build-frame.sh out
+cargo +1.95.0 test --locked --features horizon-mesh-probe
+```
+
+This update uses Horizon's asset baker for the opaque box faces and the
+same typed 24-byte terrain vertex that the desktop meshing code uses.
+The arena builds and caches geometry separately for each of its four
+resident chunk columns. Editing a boundary block invalidates both sides
+of that boundary. The combined GPU upload is still a single buffer;
+the cache does not introduce streaming or a new world.
+
+The arena, controls and saved blocks remain the same. Install version 7
+as an update to **Horizon XR World**, using the same developer test
+certificate. Check the existing save, and place or break blocks near the
+center where the two sides meet: no block faces should disappear.
+
+The desktop world mesher's complete block registry, mod/material/model
+lookups, ambient lighting and dynamic delivery loop are not running in
+this build. The next integration needs to connect those systems.

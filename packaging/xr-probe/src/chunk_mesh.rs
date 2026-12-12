@@ -1,0 +1,184 @@
+//! An XR consumer of Horizon's asset baker and terrain vertex ABI.
+//! The resident arena remains small; static opaque cubes need no mod materials.
+use std::{collections::BTreeMap, sync::OnceLock};
+
+use horizon_assets::{
+    bake::{ModelQuad, bake_flat_face, default_uv},
+    model::{Direction, Material},
+    terrain_vertex::{OPAQUE_LAYER, TerrainVertex},
+};
+use horizon_core::position::BlockPos;
+
+const FACE_STEP: [[i32; 3]; 6] = [
+    [0, -1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+    [-1, 0, 0],
+    [1, 0, 0],
+];
+
+const TRIANGLES: [usize; 6] = [0, 1, 2, 0, 2, 3];
+fn unit_faces() -> &'static [ModelQuad; 6] {
+    static FACES: OnceLock<[ModelQuad; 6]> = OnceLock::new();
+    FACES.get_or_init(|| {
+        Direction::ALL.map(|direction| {
+            let from = [0.; 3];
+            let to = [16.; 3];
+            bake_flat_face(
+                from,
+                to,
+                default_uv(from, to, direction),
+                direction,
+                Material {
+                    sprite: "horizon_xr:diagnostic_unit".into(),
+                    force_translucent: false,
+                },
+                -1,
+            )
+            .expect("the built-in cube is a valid Horizon model")
+        })
+    })
+}
+
+fn shade(direction: Direction) -> u8 {
+    // Diagnostic lighting is deliberately simple; no light engine is run.
+    match direction {
+        Direction::Down => 132,
+        Direction::Up => 255,
+        Direction::North => 183,
+        Direction::South => 221,
+        Direction::West => 202,
+        Direction::East => 176,
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Cache {
+    columns: BTreeMap<(i32, i32), Vec<TerrainVertex>>,
+}
+
+impl Cache {
+    pub(crate) fn dirty_block(&mut self, p: [i32; 3]) {
+        let [x, y, z] = p;
+        let key = |x, y, z| {
+            let at = BlockPos::new(x, y, z).chunk();
+            (at.x, at.z)
+        };
+        let own = key(x, y, z);
+        self.columns.remove(&own);
+        // Dirtied world faces on either side of an edge must be rebuilt.
+        for neighbor in [
+            key(x - 1, y, z),
+            key(x + 1, y, z),
+            key(x, y, z - 1),
+            key(x, y, z + 1),
+        ] {
+            if neighbor != own {
+                self.columns.remove(&neighbor);
+            }
+        }
+    }
+
+    pub(crate) fn mesh(
+        &mut self,
+        xs: std::ops::RangeInclusive<i32>,
+        ys: std::ops::RangeInclusive<i32>,
+        zs: std::ops::RangeInclusive<i32>,
+        scale: f32,
+        block: impl Fn([i32; 3]) -> Option<u16>,
+    ) -> Vec<u8> {
+        let out: Vec<_> = (xs.start() >> 4..=xs.end() >> 4)
+            .flat_map(|x| (zs.start() >> 4..=zs.end() >> 4).map(move |z| (x, z)))
+            .collect();
+        let mut bytes = Vec::new();
+        for (cx, cz) in out {
+            let vertices = self.columns.entry((cx, cz)).or_insert_with(|| {
+                let x = (*xs.start()).max(cx * 16)..=(*xs.end()).min(cx * 16 + 15);
+                let z = (*zs.start()).max(cz * 16)..=(*zs.end()).min(cz * 16 + 15);
+                column(x, ys.clone(), z, scale, &block)
+            });
+            bytes.extend_from_slice(bytemuck::cast_slice(vertices));
+        }
+        bytes
+    }
+}
+
+fn column(
+    xs: std::ops::RangeInclusive<i32>,
+    ys: std::ops::RangeInclusive<i32>,
+    zs: std::ops::RangeInclusive<i32>,
+    scale: f32,
+    block: &impl Fn([i32; 3]) -> Option<u16>,
+) -> Vec<TerrainVertex> {
+    let faces = unit_faces();
+    let mut out = Vec::new();
+    for x in xs {
+        for y in ys.clone() {
+            for z in zs.clone() {
+                let Some(layer) = block([x, y, z]) else {
+                    continue;
+                };
+                for (face, [dx, dy, dz]) in faces.iter().zip(FACE_STEP) {
+                    if block([x + dx, y + dy, z + dz]).is_some() {
+                        continue;
+                    }
+                    let layer = if layer == 0 && face.facing != Direction::Up {
+                        1
+                    } else {
+                        layer
+                    };
+                    let shade = shade(face.facing);
+                    let color = u32::from_le_bytes([shade, shade, shade, 255]);
+                    let base = [x, y, z];
+                    for i in TRIANGLES {
+                        let p = std::array::from_fn(|axis| {
+                            (base[axis] as f32 + face.positions[i][axis]) * scale
+                        });
+                        out.push(TerrainVertex::new(
+                            p,
+                            face.uv[i],
+                            layer | OPAQUE_LAYER,
+                            color,
+                            240,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn baked_faces_have_expected_winding_and_unit_uvs() {
+        for (quad, want) in unit_faces().iter().zip(Direction::ALL) {
+            assert_eq!(quad.facing, want);
+            assert_eq!(horizon_assets::bake::facing(&quad.positions), Some(want));
+            assert!(quad.uv.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
+        }
+    }
+
+    #[test]
+    fn remeshing_an_edge_invalidates_its_neighbor_but_not_an_unrelated_column() {
+        let mut cache = Cache::default();
+        let left = [-1, 0, 0];
+        let right = [0, 0, 0];
+        let far = [16, 0, 0];
+        let with_edge = cache.mesh(-1..=16, 0..=0, 0..=0, 1.0, |p| {
+            [left, right, far].contains(&p).then_some(3)
+        });
+        assert_eq!(with_edge.len(), 16 * 6 * 24); // adjoining pair has ten visible faces, far cube six.
+        cache.dirty_block(left);
+        assert!(!cache.columns.contains_key(&(-1, 0)));
+        assert!(!cache.columns.contains_key(&(0, 0)));
+        assert!(cache.columns.contains_key(&(1, 0)));
+        let after = cache.mesh(-1..=16, 0..=0, 0..=0, 1.0, |p| {
+            [right, far].contains(&p).then_some(3)
+        });
+        assert_eq!(after.len(), 12 * 6 * 24); // right cube's west face was restored.
+    }
+}

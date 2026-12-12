@@ -21,6 +21,8 @@ pub(crate) struct Arena {
     grid: crate::chunks::Grid,
     #[cfg(feature = "horizon-chunk-probe")]
     writer: Option<crate::chunks::Writer>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    mesh_cache: std::cell::RefCell<crate::chunk_mesh::Cache>,
 }
 
 #[cfg(feature = "horizon-chunk-probe")]
@@ -37,7 +39,12 @@ impl Default for Arena {
                 }
             }
         }
-        Self { grid, writer: None }
+        Self {
+            grid,
+            writer: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            mesh_cache: Default::default(),
+        }
     }
 }
 
@@ -47,12 +54,25 @@ impl Arena {
         // Acquire the writer's exclusive lock before reading any existing chunks.
         let writer = crate::chunks::Writer::start(path.clone()).map_err(|error| (2, error))?;
         self.grid.load(&path).map_err(|error| (3, error))?;
+        #[cfg(feature = "horizon-mesh-probe")]
+        {
+            self.mesh_cache = Default::default();
+        }
         self.writer = Some(writer);
         Ok(())
     }
 
     pub(crate) fn mesh(&self) -> Vec<u8> {
-        crate::terrain::mesh_from(X, Y, Z, BLOCK, |p| self.voxel(p))
+        #[cfg(not(feature = "horizon-mesh-probe"))]
+        {
+            crate::terrain::mesh_from(X, Y, Z, BLOCK, |p| self.voxel(p))
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        {
+            self.mesh_cache
+                .borrow_mut()
+                .mesh(X, Y, Z, BLOCK, |p| self.voxel(p))
+        }
     }
 
     fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
@@ -196,6 +216,8 @@ impl Arena {
     }
 
     fn persist(&self, _p: [i32; 3]) {
+        #[cfg(feature = "horizon-mesh-probe")]
+        self.mesh_cache.borrow_mut().dirty_block(_p);
         #[cfg(feature = "horizon-chunk-probe")]
         if let Some(writer) = &self.writer
             && let Some((key, chunk)) = self.grid.snapshot(_p)

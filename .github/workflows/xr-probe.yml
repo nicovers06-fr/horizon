@@ -7,6 +7,7 @@ on:
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl
+      - crates/horizon-client-render/src/mesher.rs
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - crates/horizon-core/**
@@ -21,6 +22,7 @@ on:
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl
+      - crates/horizon-client-render/src/mesher.rs
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - crates/horizon-core/**
@@ -59,6 +61,8 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-world-probe
           cargo +1.95.0 clippy --locked --all-targets --features horizon-chunk-probe -- -D warnings
           cargo +1.95.0 test --locked --features horizon-chunk-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-mesh-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-mesh-probe
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |
@@ -74,6 +78,7 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-terrain-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-world-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-chunk-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-mesh-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           if grep -Eq 'Validation Error|VUID-' "$RUNNER_TEMP/xr-vulkan.log"; then exit 1; fi
   packages:
     runs-on: ubuntu-24.04
@@ -112,20 +117,20 @@ jobs:
             out/horizon-xr-probe-arm64
           if-no-files-found: error
 
-      - name: Build XR world with chunk saves
+      - name: Build XR world with shared terrain geometry
         env:
-          XR_HORIZON_CHUNK_PROBE: '1'
+          XR_HORIZON_MESH_PROBE: '1'
         run: |
           packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
-          unzip -p "${{ github.workspace }}/out/horizon-xr-chunks-debug.apk" lib/arm64-v8a/libhorizon_xr_probe.so > "$RUNNER_TEMP/xr-android.so"
+          unzip -p "${{ github.workspace }}/out/horizon-xr-mesh-debug.apk" lib/arm64-v8a/libhorizon_xr_probe.so > "$RUNNER_TEMP/xr-android.so"
           readelf -Ws "$RUNNER_TEMP/xr-android.so" > "$RUNNER_TEMP/xr-android-symbols.txt"
           grep -q 'ANativeActivity_onCreate' "$RUNNER_TEMP/xr-android-symbols.txt"
           if grep -Eq 'mi_process_attach|mi_process_init|mi_heap_main_init' "$RUNNER_TEMP/xr-android-symbols.txt"; then exit 1; fi
           packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-native-xr-chunk-probe
+          name: horizon-native-xr-mesh-probe
           path: |
-            out/horizon-xr-chunks-debug.apk
-            out/horizon-xr-chunks-arm64
+            out/horizon-xr-mesh-debug.apk
+            out/horizon-xr-mesh-arm64
           if-no-files-found: error

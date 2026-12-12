@@ -35,7 +35,10 @@ export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$CARGO_TARGET_DIR/zig-cache
 export RUSTFLAGS="${RUSTFLAGS:-} -C linker-flavor=gcc"
 args=()
 exe=horizon-xr-probe-arm64
-if [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-mesh-probe)
+  exe=horizon-xr-mesh-arm64
+elif [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-chunk-probe)
   exe=horizon-xr-chunks-arm64
 elif [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
