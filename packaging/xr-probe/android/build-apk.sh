@@ -35,8 +35,8 @@ if [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
       -e 's/Horizon XR Probe/Horizon XR World/' \
-      -e 's/versionCode="1"/versionCode="14"/' \
-      -e 's/versionName="0.1.0"/versionName="0.10.0"/' \
+      -e 's/versionCode="1"/versionCode="15"/' \
+      -e 's/versionName="0.1.0"/versionName="0.11.0"/' \
       -e 's/android:launchMode="singleTask"/android:launchMode="standard"/' \
       -e "/<\/intent-filter>/r $root/android/AndroidManifest-preview.xml" \
       "$root/android/AndroidManifest.xml" > "$manifest"

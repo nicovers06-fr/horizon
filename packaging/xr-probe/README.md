@@ -385,3 +385,21 @@ uses a disposable app-private cache (removed on normal exit), and does
 not modify the source or the arena. A rejected import leaves the arena
 available with the existing magenta preview diagnostic. This is not a
 general-purpose Minecraft world import or an in-app folder browser.
+
+### 0.11.0: Explore an imported map in two directions
+
+A five-integer marker such as `0 64 0 5 5` describes a rectangular
+preview instead of a narrow strip: the last two values give the width
+and depth in 16-block tiles, each odd and between 3 and 9. A preview keeps
+up to nine neighboring tiles visible and prefetches on both horizontal
+axes. It swaps complete windows only, preserves the last usable window on
+a read error, and remeshes the changed edges. Three- and four-integer
+markers and the built-in B-button trail remain supported unchanged.
+
+For the headset test, update to version code 15 in place and use the
+`--grid-zip` fixture through the same file-manager menu as 0.10.0.
+Turn right at the start and walk across the open ground toward the stone
+arch that appears past the old side boundary. Walk through it and turn
+back, then quit and reopen normally to check the original arena. The
+imported preview is still read-only and uses the small supported block
+catalog; it is not a full playable Java world.

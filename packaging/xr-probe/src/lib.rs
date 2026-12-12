@@ -58,7 +58,17 @@ pub fn check_preview(dir: &std::path::Path) -> Result<()> {
     let source = region_preview::DiskPreview::open(dir)?.context("missing preview origin.txt")?;
     let mut scene = world::Arena::default();
     scene.apply_preview(source.clone())?;
-    if let Some(rows) = source.rows {
+    if let Some([rx, rz]) = source.grid {
+        for x in -rx..=rx {
+            for z in -rz..=rz {
+                if !((-1..=0).contains(&x) && (-1..=0).contains(&z)) {
+                    source
+                        .tile([x, z])
+                        .with_context(|| format!("validate preview tile [{x}, {z}]"))?;
+                }
+            }
+        }
+    } else if let Some(rows) = source.rows {
         for row in (1 - rows)..=-2 {
             source
                 .row(row)

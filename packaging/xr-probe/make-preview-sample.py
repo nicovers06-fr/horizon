@@ -30,7 +30,7 @@ def block(name, properties=()):
     return state + b"\0"
 
 
-def chunk_bytes(cx, cz, version, imported=False):
+def chunk_bytes(cx, cz, version, imported=False, grid=False):
     # This fixture crosses both signed region boundaries. Make an asymmetric
     # stone wall and an oak frame on a patterned floor near spawn.
     words = [0] * 256
@@ -70,6 +70,11 @@ def chunk_bytes(cx, cz, version, imported=False):
             (abs(x) == 4 and 1 <= y <= 4) or y == 4
         ):
             material = 2
+        # Only the 2-D export has this portal, across the eastern chunk seam.
+        if grid and x == 20 and -4 <= z <= 4 and (
+            (abs(z) == 4 and 1 <= y <= 4) or y == 4
+        ):
+            material = 2
         words[i // 16] |= material << ((i % 16) * 4)
     palette = [block(name) for name in ("air", "grass_block", "stone", "dirt")]
     palette += [block("oak_log", (("axis", axis),)) for axis in ("y", "x", "z")]
@@ -88,17 +93,18 @@ def chunk_bytes(cx, cz, version, imported=False):
     return zlib.compress(root)
 
 
-def region(cx, rows, version, imported=False):
+def region(columns, rows, version, imported=False, grid=False):
     header = bytearray(8192)
     data = bytearray()
-    for cz in rows:
-        compressed = chunk_bytes(cx, cz, version, imported)
-        record = struct.pack(">IB", len(compressed) + 1, 2) + compressed
-        slot = (cx & 31) + (cz & 31) * 32
-        sectors = (len(record) + 4095) // 4096
-        offset = 2 + len(data) // 4096
-        struct.pack_into(">I", header, slot * 4, (offset << 8) | sectors)
-        data += record.ljust(sectors * 4096, b"\0")
+    for cx in columns:
+        for cz in rows:
+            compressed = chunk_bytes(cx, cz, version, imported, grid)
+            record = struct.pack(">IB", len(compressed) + 1, 2) + compressed
+            slot = (cx & 31) + (cz & 31) * 32
+            sectors = (len(record) + 4095) // 4096
+            offset = 2 + len(data) // 4096
+            struct.pack_into(">I", header, slot * 4, (offset << 8) | sectors)
+            data += record.ljust(sectors * 4096, b"\0")
     return bytes(header + data)
 
 
@@ -108,19 +114,28 @@ def main():
     parser.add_argument("--rust", action="store_true", help="generate a Rust source module instead")
     parser.add_argument("--stream", action="store_true", help="generate the full seven-row Anvil trail")
     parser.add_argument("--import-zip", action="store_true", help="write a distinctive headset import ZIP")
+    parser.add_argument("--grid-zip", action="store_true", help="write a two-axis import ZIP")
     args = parser.parse_args()
-    if args.import_zip and (args.rust or args.stream):
-        parser.error("--import-zip cannot be combined with --rust or --stream")
+    if sum((args.rust, args.stream, args.import_zip, args.grid_zip)) > 1:
+        parser.error("select only one output mode")
     version_file = Path(__file__).resolve().parents[2] / "crates/horizon-core/src/version.rs"
     version = int(re.search(r"pub const DATA_VERSION: i32 = (\d+);", version_file.read_text())[1])
     out = args.destination
+    if args.grid_zip:
+        with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("horizon-preview.txt", "horizon-anvil-preview-v1\n")
+            archive.writestr("origin.txt", "0 64 0 5 5\n")
+            for rx, xs in ((-1, range(-2, 0)), (0, range(0, 3))):
+                for rz, zs in ((-1, range(-2, 0)), (0, range(0, 3))):
+                    archive.writestr(f"region/r.{rx}.{rz}.mca", region(xs, zs, version, grid=True))
+        return
     if args.import_zip:
         with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("horizon-preview.txt", "horizon-anvil-preview-v1\n")
             archive.writestr("origin.txt", "0 64 0 7\n")
             for x in (-1, 0):
-                archive.writestr(f"region/r.{x}.-1.mca", region(x, range(-6, 0), version, True))
-                archive.writestr(f"region/r.{x}.0.mca", region(x, [0], version, True))
+                archive.writestr(f"region/r.{x}.-1.mca", region([x], range(-6, 0), version, True))
+                archive.writestr(f"region/r.{x}.0.mca", region([x], [0], version, True))
         return
     if args.rust:
         with out.open("w", encoding="ascii") as output:
@@ -140,9 +155,9 @@ def main():
     (out / "region").mkdir()
     for x in (-1, 0):
         (out / "region" / f"r.{x}.-1.mca").write_bytes(
-            region(x, range(-6 if args.stream else -1, 0), version)
+            region([x], range(-6 if args.stream else -1, 0), version)
         )
-        (out / "region" / f"r.{x}.0.mca").write_bytes(region(x, [0], version))
+        (out / "region" / f"r.{x}.0.mca").write_bytes(region([x], [0], version))
     (out / "origin.txt").write_text("0 64 0 7\n" if args.stream else "0 64 0\n", encoding="ascii")
 
 

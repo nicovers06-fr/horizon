@@ -17,49 +17,102 @@ use crate::region_preview::{DiskPreview, Patch};
 const FIRST: i32 = -6;
 const LAST: i32 = 0;
 const START: [i32; 2] = [-1, 0];
-type Rows = BTreeMap<i32, Arc<Patch>>;
-type Reply = (Vec<i32>, Result<Rows>);
+type Tile = [i32; 2];
+type Tiles = BTreeMap<Tile, Arc<Patch>>;
+type Reply = (Vec<Tile>, Result<Tiles>);
+
+#[derive(Clone, Copy)]
+enum Extent {
+    Strip { first: i32 },
+    Grid { radius: Tile },
+}
+
+impl Extent {
+    fn tile(self, x: i32, z: i32) -> Tile {
+        [
+            if matches!(self, Self::Grid { .. }) {
+                x.div_euclid(16)
+            } else {
+                0
+            },
+            z.div_euclid(16),
+        ]
+    }
+
+    fn neighbors(self, x: i32, z: i32) -> Vec<Tile> {
+        let [x, z] = self.tile(x, z);
+        let near = |at: i32, lo: i32, hi: i32| {
+            let at = at.clamp(lo, hi);
+            (at - 1).max(lo)..=(at + 1).min(hi)
+        };
+        match self {
+            Self::Strip { first } => near(z, first, LAST).map(|z| [0, z]).collect(),
+            Self::Grid { radius: [rx, rz] } => near(x, -rx, rx)
+                .flat_map(|x| near(z, -rz, rz).map(move |z| [x, z]))
+                .collect(),
+        }
+    }
+
+    fn spawn(self) -> Vec<Tile> {
+        match self {
+            Self::Strip { .. } => START.map(|z| [0, z]).to_vec(),
+            Self::Grid { .. } => START
+                .into_iter()
+                .flat_map(|x| START.map(move |z| [x, z]))
+                .collect(),
+        }
+    }
+}
 
 pub(crate) struct Stream {
-    first: i32,
-    spawn: Rows,
-    visible: Rows,
-    ready: Rows,
-    request: Option<Sender<Vec<i32>>>,
+    extent: Extent,
+    spawn: Tiles,
+    visible: Tiles,
+    ready: Tiles,
+    request: Option<Sender<Vec<Tile>>>,
     reply: Receiver<Reply>,
     worker: Option<JoinHandle<()>>,
     pending: bool,
-    failed: Option<Vec<i32>>,
+    failed: Option<Vec<Tile>>,
 }
 
 impl Stream {
     pub(crate) fn new() -> Result<Self> {
-        Self::with_loader(FIRST, Patch::bundled_row)
+        Self::with_loader(Extent::Strip { first: FIRST }, |[_, z]| {
+            Patch::bundled_row(z)
+        })
     }
 
     pub(crate) fn disk(source: DiskPreview, rows: i32) -> Result<Self> {
-        Self::with_loader(1 - rows, move |row| source.row(row))
+        Self::with_loader(Extent::Strip { first: 1 - rows }, move |[_, z]| {
+            source.row(z)
+        })
+    }
+
+    pub(crate) fn grid(source: DiskPreview, radius: Tile) -> Result<Self> {
+        Self::with_loader(Extent::Grid { radius }, move |tile| source.tile(tile))
     }
 
     fn with_loader(
-        first: i32,
-        load: impl Fn(i32) -> Result<Patch> + Send + 'static,
+        extent: Extent,
+        load: impl Fn(Tile) -> Result<Patch> + Send + 'static,
     ) -> Result<Self> {
-        let spawn = START
+        let spawn = extent
+            .spawn()
             .into_iter()
-            .map(|row| Ok((row, Arc::new(load(row)?))))
-            .collect::<Result<Rows>>()?;
+            .map(|tile| Ok((tile, Arc::new(load(tile)?))))
+            .collect::<Result<Tiles>>()?;
         ensure!(
             [-1, 0]
                 .into_iter()
                 .all(|x| [-1_i32, 0].into_iter().all(|z| {
-                    let p = &spawn[&z.div_euclid(16)];
+                    let p = &spawn[&extent.tile(x, z)];
                     p.get([x, -1, z]).is_some() && (0..=2).all(|y| p.get([x, y, z]).is_none())
                 })),
             "preview region spawn needs floor and clearance"
         );
         let visible = spawn.clone();
-        let (send, receive) = mpsc::channel::<Vec<i32>>();
+        let (send, receive) = mpsc::channel::<Vec<Tile>>();
         let (send_result, reply) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("horizon-xr-preview".into())
@@ -69,7 +122,7 @@ impl Stream {
                         .iter()
                         .map(|&row| {
                             let patch =
-                                load(row).with_context(|| format!("preview chunk row {row}"))?;
+                                load(row).with_context(|| format!("preview tile {row:?}"))?;
                             Ok((row, Arc::new(patch)))
                         })
                         .collect();
@@ -80,10 +133,10 @@ impl Stream {
             })
             .context("start XR chunk decoder")?;
         Ok(Self {
-            first,
+            extent,
             spawn,
             visible,
-            ready: Rows::new(),
+            ready: Tiles::new(),
             request: Some(send),
             reply,
             worker: Some(worker),
@@ -93,13 +146,49 @@ impl Stream {
     }
 
     pub(crate) fn get(&self, cell: [i32; 3]) -> Option<u16> {
-        self.visible.get(&cell[2].div_euclid(16))?.get(cell)
+        self.visible
+            .get(&self.extent.tile(cell[0], cell[2]))?
+            .get(cell)
+    }
+
+    pub(crate) fn x_range(&self) -> RangeInclusive<i32> {
+        if matches!(self.extent, Extent::Strip { .. }) {
+            return crate::world::X;
+        }
+        let first = self
+            .visible
+            .keys()
+            .map(|k| k[0])
+            .min()
+            .expect("visible tiles");
+        let last = self
+            .visible
+            .keys()
+            .map(|k| k[0])
+            .max()
+            .expect("visible tiles");
+        first * 16..=last * 16 + 15
     }
 
     pub(crate) fn z_range(&self) -> RangeInclusive<i32> {
-        let first = *self.visible.first_key_value().expect("visible rows").0;
-        let last = *self.visible.last_key_value().expect("visible rows").0;
-        first * 16..=(last * 16 + 15).min(3)
+        let first = self
+            .visible
+            .keys()
+            .map(|k| k[1])
+            .min()
+            .expect("visible tiles");
+        let last = self
+            .visible
+            .keys()
+            .map(|k| k[1])
+            .max()
+            .expect("visible tiles");
+        let end = last * 16 + 15;
+        first * 16..=if matches!(self.extent, Extent::Strip { .. }) {
+            end.min(3)
+        } else {
+            end
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -108,11 +197,12 @@ impl Stream {
         self.failed = None;
     }
 
-    pub(crate) fn update(&mut self, z: i32) -> bool {
-        let center = z.div_euclid(16).clamp(self.first, LAST);
-        let wanted = (center - 1).max(self.first)..=(center + 1).min(LAST);
+    pub(crate) fn update(&mut self, x: i32, z: i32) -> bool {
+        let wanted = self.extent.neighbors(x, z);
         let reply = self.reply.try_recv().ok();
-        if reply.is_none() && (self.pending || self.visible.keys().copied().eq(wanted.clone())) {
+        if reply.is_none()
+            && (self.pending || self.visible.keys().copied().eq(wanted.iter().copied()))
+        {
             return false;
         }
         if let Some((rows, result)) = reply {
@@ -132,7 +222,8 @@ impl Stream {
         available.extend(self.spawn.clone());
         available.extend(self.ready.clone());
         let missing: Vec<_> = wanted
-            .clone()
+            .iter()
+            .copied()
             .filter(|row| !available.contains_key(row))
             .collect();
         if !missing.is_empty() {
@@ -144,7 +235,7 @@ impl Stream {
             }
             return false;
         }
-        if self.visible.keys().copied().eq(wanted.clone()) {
+        if self.visible.keys().copied().eq(wanted.iter().copied()) {
             self.ready.clear();
             return false;
         }
@@ -169,21 +260,21 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn publish_worker_reply(stream: &mut Stream, z: i32) -> bool {
-        assert!(!stream.update(z), "do not publish an incomplete window");
+    fn publish_worker_reply(stream: &mut Stream, x: i32, z: i32) -> bool {
+        assert!(!stream.update(x, z), "do not publish an incomplete window");
         // Wait without sleeps for the worker result, then put it back through
         // the same publication path the frame loop uses.
         let result = stream.reply.recv_timeout(Duration::from_secs(3)).unwrap();
         let (tx, rx) = mpsc::channel();
         tx.send(result).unwrap();
         let original = std::mem::replace(&mut stream.reply, rx);
-        let published = stream.update(z);
+        let published = stream.update(x, z);
         stream.reply = original;
         published
     }
 
     fn load(stream: &mut Stream, z: i32) {
-        assert!(publish_worker_reply(stream, z));
+        assert!(publish_worker_reply(stream, 0, z));
     }
 
     #[test]
@@ -209,12 +300,47 @@ mod tests {
         load(&mut stream, -8);
         assert_eq!(stream.z_range(), -32..=3);
         assert_eq!(stream.get([0, -1, -22]), Some(0));
-        assert!(!publish_worker_reply(&mut stream, -22));
+        assert!(!publish_worker_reply(&mut stream, 0, -22));
         assert_eq!(stream.z_range(), -32..=3);
         assert_eq!(stream.get([0, -1, -22]), Some(0));
         for (path, original) in files {
             assert_eq!(fs::read(path).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn streams_a_grid_east_then_south_across_real_region_seams() {
+        use crate::region_preview::tests::Fixture;
+        use std::fs;
+
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("origin.txt"), "0 64 0 5 5").unwrap();
+        for x in -2..=2 {
+            for z in -2..=2 {
+                fixture.write(x, z, "minecraft:cobblestone");
+            }
+        }
+        let source = DiskPreview::open(&fixture.0).unwrap().unwrap();
+        let radius = source.grid.unwrap();
+        let mut stream = Stream::grid(source, radius).unwrap();
+        assert_eq!(stream.x_range(), -16..=15);
+        assert_eq!(stream.z_range(), -16..=15);
+        assert!(stream.get([20, -1, 0]).is_none());
+        assert!(publish_worker_reply(&mut stream, 0, 0));
+        assert_eq!(stream.x_range(), -16..=31);
+        assert_eq!(stream.get([20, -1, 0]), Some(0));
+        assert!(publish_worker_reply(&mut stream, 20, 0));
+        assert_eq!(stream.x_range(), 0..=47);
+        assert_eq!(stream.get([40, -1, 0]), Some(0));
+        assert!(stream.get([40, -1, 40]).is_none());
+        assert!(publish_worker_reply(&mut stream, 20, 20));
+        assert_eq!(stream.z_range(), 0..=47);
+        assert_eq!(stream.get([40, -1, 40]), Some(0));
+        assert!(stream.get([-8, -1, 0]).is_none());
+        assert_eq!(stream.visible.len(), 9);
+        stream.reset();
+        assert_eq!(stream.get([0, -1, 0]), Some(0));
+        assert!(stream.get([40, -1, 40]).is_none());
     }
 
     #[test]

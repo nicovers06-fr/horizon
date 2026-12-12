@@ -40,7 +40,7 @@ impl Patch {
     }
 
     pub(crate) fn bundled_row(row: i32) -> Result<Self> {
-        Self::from_chunks([0, 64, 0], row * 16..=(row * 16 + 15).min(3), |key| {
+        Self::from_chunks([0, 64, 0], X, row * 16..=(row * 16 + 15).min(3), |key| {
             let bytes =
                 bundled_sample::chunk(key.x, key.z).context("missing bundled terrain chunk")?;
             Ok(ChunkRecord {
@@ -53,6 +53,7 @@ impl Patch {
 
     fn from_chunks(
         [ox, oy, oz]: [i32; 3],
+        xs: std::ops::RangeInclusive<i32>,
         zs: std::ops::RangeInclusive<i32>,
         mut record: impl FnMut(ChunkPos) -> Result<ChunkRecord>,
     ) -> Result<Self> {
@@ -65,8 +66,8 @@ impl Patch {
 
         let mut cells = HashMap::new();
         let local = |x: i32, y: i32, z: i32| BlockPos::new(ox + x, oy + y + 1, oz + z);
-        let first = local(*X.start(), *Y.start(), *zs.start());
-        let last = local(*X.end(), *Y.end(), *zs.end());
+        let first = local(*xs.start(), *Y.start(), *zs.start());
+        let last = local(*xs.end(), *Y.end(), *zs.end());
         for cx in first.chunk().x..=last.chunk().x {
             for cz in first.chunk().z..=last.chunk().z {
                 let key = ChunkPos::new(cx, cz);
@@ -98,7 +99,7 @@ impl Patch {
                         decoded.insert(i32::from(*y), preview_registry::decode_section(states)?);
                     }
                 }
-                for x in X {
+                for x in xs.clone() {
                     for z in zs.clone() {
                         if local(x, 0, z).chunk() != key {
                             continue;
@@ -145,6 +146,7 @@ pub(crate) struct DiskPreview {
     world: std::path::PathBuf,
     origin: [i32; 3],
     pub(crate) rows: Option<i32>,
+    pub(crate) grid: Option<[i32; 2]>,
 }
 
 impl DiskPreview {
@@ -163,34 +165,49 @@ impl DiskPreview {
             .split_whitespace()
             .map(str::parse::<i32>)
             .collect::<Result<Vec<_>, _>>()?;
-        let (origin, rows) = match coords.as_slice() {
-            [x, y, z] => ([*x, *y, *z], None),
+        let (origin, rows, grid) = match coords.as_slice() {
+            [x, y, z] => ([*x, *y, *z], None, None),
             [x, y, z, rows @ 2..=64] if *z >= -29_999_980 + (rows - 1) * 16 => {
-                ([*x, *y, *z], Some(*rows))
+                ([*x, *y, *z], Some(*rows), None)
+            }
+            [x, y, z, width @ (3 | 5 | 7 | 9), depth @ (3 | 5 | 7 | 9)]
+                if (-29_999_900..=29_999_900).contains(x)
+                    && (-29_999_900..=29_999_900).contains(z) =>
+            {
+                ([*x, *y, *z], None, Some([width / 2, depth / 2]))
             }
             _ => anyhow::bail!(
-                "origin.txt needs X Y Z ground coordinates and optionally 2–64 rows within the world border"
+                "origin.txt needs X Y Z ground coordinates followed by optional 2–64 rows or odd grid width and depth (3–9)"
             ),
         };
         Ok(Some(Self {
             world: world.into(),
             origin,
             rows,
+            grid,
         }))
     }
 
     pub(crate) fn patch(&self) -> Result<Patch> {
-        self.decode(Z)?.validate_spawn()
+        self.decode(X, Z)?.validate_spawn()
     }
 
     pub(crate) fn row(&self, row: i32) -> Result<Patch> {
-        self.decode(row * 16..=(row * 16 + 15).min(3))
+        self.decode(X, row * 16..=(row * 16 + 15).min(3))
     }
 
-    fn decode(&self, zs: std::ops::RangeInclusive<i32>) -> Result<Patch> {
+    pub(crate) fn tile(&self, [x, z]: [i32; 2]) -> Result<Patch> {
+        self.decode(x * 16..=x * 16 + 15, z * 16..=z * 16 + 15)
+    }
+
+    fn decode(
+        &self,
+        xs: std::ops::RangeInclusive<i32>,
+        zs: std::ops::RangeInclusive<i32>,
+    ) -> Result<Patch> {
         let mut regions = HashMap::new();
         let dir = self.world.join("region");
-        Patch::from_chunks(self.origin, zs, |key| {
+        Patch::from_chunks(self.origin, xs, zs, |key| {
             let (cx, cz) = (key.x, key.z);
             let region = (cx >> 5, cz >> 5);
             let file = match regions.entry(region) {

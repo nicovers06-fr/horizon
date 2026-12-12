@@ -114,12 +114,30 @@ impl Cache {
         old: std::ops::RangeInclusive<i32>,
         new: std::ops::RangeInclusive<i32>,
     ) {
+        self.shift_axis(old, new, |(_, z)| z);
+    }
+
+    pub(crate) fn shift_x_window(
+        &mut self,
+        old: std::ops::RangeInclusive<i32>,
+        new: std::ops::RangeInclusive<i32>,
+    ) {
+        self.shift_axis(old, new, |(x, _)| x);
+    }
+
+    fn shift_axis(
+        &mut self,
+        old: std::ops::RangeInclusive<i32>,
+        new: std::ops::RangeInclusive<i32>,
+        coordinate: impl Fn((i32, i32)) -> i32,
+    ) {
         let before = (*old.start() >> 4, *old.end() >> 4);
         let after = (*new.start() >> 4, *new.end() >> 4);
-        self.columns.retain(|&(_, z), _| {
-            (after.0..=after.1).contains(&z)
-                && (z > before.0) == (z > after.0)
-                && (z < before.1) == (z < after.1)
+        self.columns.retain(|&key, _| {
+            let at = coordinate(key);
+            (after.0..=after.1).contains(&at)
+                && (at > before.0) == (at > after.0)
+                && (at < before.1) == (at < after.1)
         });
     }
 
@@ -232,6 +250,25 @@ mod tests {
         };
         assert!(meshes_boundary(mesh_for(&mut cache, old.clone())));
         cache.shift_z_window(old, new.clone());
+        assert!(!meshes_boundary(mesh_for(&mut cache, new)));
+    }
+
+    #[test]
+    fn prefetch_removes_the_exterior_face_at_the_old_east_edge() {
+        let mut cache = Cache::default();
+        let meshes_boundary = |bytes: Vec<u8>| {
+            let v: &[TerrainVertex] = bytemuck::cast_slice(&bytes);
+            v.chunks_exact(6).any(|q| q.iter().all(|v| v.pos[0] == 16.))
+        };
+        let old = 0..=15;
+        let new = 0..=31;
+        let mesh_for = |cache: &mut Cache, range: std::ops::RangeInclusive<i32>| {
+            cache.mesh(range.clone(), 0..=0, 0..=0, 1., |[x, y, z]| {
+                (z == 0 && y == 0 && range.contains(&x)).then_some(3)
+            })
+        };
+        assert!(meshes_boundary(mesh_for(&mut cache, old.clone())));
+        cache.shift_x_window(old, new.clone());
         assert!(!meshes_boundary(mesh_for(&mut cache, new)));
     }
 

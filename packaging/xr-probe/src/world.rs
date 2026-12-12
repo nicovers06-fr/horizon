@@ -106,29 +106,34 @@ impl Arena {
         let Some(stream) = self.stream.as_mut() else {
             return false;
         };
-        let old = stream.z_range();
+        let old_x = stream.x_range();
+        let old_z = stream.z_range();
         stream.reset();
-        let new = stream.z_range();
-        if old == new {
+        let new_x = stream.x_range();
+        let new_z = stream.z_range();
+        if old_x == new_x && old_z == new_z {
             return false;
         }
-        self.mesh_cache.borrow_mut().shift_z_window(old, new);
+        let cache = self.mesh_cache.get_mut();
+        cache.shift_x_window(old_x, new_x);
+        cache.shift_z_window(old_z, new_z);
         true
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn update_stream(&mut self, head: Vec3) -> bool {
-        let z = ((head.z - ORIGIN.z) / BLOCK).floor() as i32;
+        let local = ((head - ORIGIN) / BLOCK).floor().as_ivec3();
         let Some(stream) = self.stream.as_mut() else {
             return false;
         };
-        let old = stream.z_range();
-        if !stream.update(z) {
+        let old_x = stream.x_range();
+        let old_z = stream.z_range();
+        if !stream.update(local.x, local.z) {
             return false;
         }
-        self.mesh_cache
-            .borrow_mut()
-            .shift_z_window(old, stream.z_range());
+        let cache = self.mesh_cache.get_mut();
+        cache.shift_x_window(old_x, stream.x_range());
+        cache.shift_z_window(old_z, stream.z_range());
         true
     }
 
@@ -146,7 +151,10 @@ impl Arena {
         &mut self,
         source: crate::region_preview::DiskPreview,
     ) -> anyhow::Result<()> {
-        if let Some(rows) = source.rows {
+        if let Some(radius) = source.grid {
+            self.stream = Some(crate::preview_stream::Stream::grid(source, radius)?);
+            self.preview = None;
+        } else if let Some(rows) = source.rows {
             self.stream = Some(crate::preview_stream::Stream::disk(source, rows)?);
             self.preview = None;
         } else {
@@ -178,7 +186,9 @@ impl Arena {
         #[cfg(feature = "horizon-mesh-probe")]
         {
             self.mesh_cache.borrow_mut().mesh(
-                X,
+                self.stream
+                    .as_ref()
+                    .map_or(X, crate::preview_stream::Stream::x_range),
                 Y,
                 self.stream
                     .as_ref()
@@ -190,14 +200,14 @@ impl Arena {
     }
 
     fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
-        if !X.contains(&x) || !Y.contains(&y) {
+        if !Y.contains(&y) {
             return None;
         }
         #[cfg(feature = "horizon-mesh-probe")]
         if let Some(stream) = &self.stream {
             return stream.get(p);
         }
-        if !Z.contains(&z) {
+        if !X.contains(&x) || !Z.contains(&z) {
             return None;
         }
         #[cfg(not(feature = "horizon-chunk-probe"))]
