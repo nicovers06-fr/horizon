@@ -19,24 +19,38 @@ const FACE_STEP: [[i32; 3]; 6] = [
 ];
 
 const TRIANGLES: [usize; 6] = [0, 1, 2, 0, 2, 3];
+fn box_faces(from: [f32; 3], to: [f32; 3]) -> [ModelQuad; 6] {
+    Direction::ALL.map(|direction| {
+        bake_flat_face(
+            from,
+            to,
+            default_uv(from, to, direction),
+            direction,
+            Material {
+                sprite: "horizon_xr:diagnostic_unit".into(),
+                force_translucent: false,
+            },
+            -1,
+        )
+        .expect("XR sample cuboids use bounded Horizon model coordinates")
+    })
+}
+
 fn unit_faces() -> &'static [ModelQuad; 6] {
     static FACES: OnceLock<[ModelQuad; 6]> = OnceLock::new();
+    FACES.get_or_init(|| box_faces([0.; 3], [16.; 3]))
+}
+
+fn octant_faces() -> &'static [[ModelQuad; 6]; 8] {
+    static FACES: OnceLock<[[ModelQuad; 6]; 8]> = OnceLock::new();
     FACES.get_or_init(|| {
-        Direction::ALL.map(|direction| {
-            let from = [0.; 3];
-            let to = [16.; 3];
-            bake_flat_face(
-                from,
-                to,
-                default_uv(from, to, direction),
-                direction,
-                Material {
-                    sprite: "horizon_xr:diagnostic_unit".into(),
-                    force_translucent: false,
-                },
-                -1,
-            )
-            .expect("the built-in cube is a valid Horizon model")
+        std::array::from_fn(|i| {
+            let from = [
+                (i & 1) as f32 * 8.,
+                (i >> 2) as f32 * 8.,
+                ((i >> 1) & 1) as f32 * 8.,
+            ];
+            box_faces(from, from.map(|p| p + 8.))
         })
     })
 }
@@ -56,6 +70,9 @@ fn shade(direction: Direction) -> u8 {
 fn face_layer(material: u16, face: Direction) -> u16 {
     use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};
     use Direction::*;
+    if crate::preview_shapes::is_partial(material) {
+        return 3;
+    }
     match (material, face) {
         (0, Up) => 0,
         (0, _) => 1,
@@ -123,33 +140,40 @@ fn column(
     scale: f32,
     block: &impl Fn([i32; 3]) -> Option<u16>,
 ) -> Vec<TerrainVertex> {
-    let faces = unit_faces();
+    use crate::preview_shapes::{is_partial, mask, solid};
     let mut out = Vec::new();
     for x in xs {
         for y in ys.clone() {
             for z in zs.clone() {
-                let Some(layer) = block([x, y, z]) else {
+                let base = [x, y, z];
+                let Some(material) = block(base) else {
                     continue;
                 };
-                for (face, [dx, dy, dz]) in faces.iter().zip(FACE_STEP) {
-                    if block([x + dx, y + dy, z + dz]).is_some() {
-                        continue;
+                let neighbor_is_partial = FACE_STEP
+                    .into_iter()
+                    .any(|[dx, dy, dz]| block([x + dx, y + dy, z + dz]).is_some_and(is_partial));
+                if is_partial(material) || neighbor_is_partial {
+                    let bits = mask(material);
+                    for (i, faces) in octant_faces().iter().enumerate() {
+                        if bits & (1 << i) == 0 {
+                            continue;
+                        }
+                        let sub = [
+                            2 * x + (i & 1) as i32,
+                            2 * y + (i >> 2) as i32,
+                            2 * z + ((i >> 1) & 1) as i32,
+                        ];
+                        for (face, [dx, dy, dz]) in faces.iter().zip(FACE_STEP) {
+                            if !solid([sub[0] + dx, sub[1] + dy, sub[2] + dz], block) {
+                                emit(&mut out, face, base, scale, material);
+                            }
+                        }
                     }
-                    let layer = face_layer(layer, face.facing);
-                    let shade = shade(face.facing);
-                    let color = u32::from_le_bytes([shade, shade, shade, 255]);
-                    let base = [x, y, z];
-                    for i in TRIANGLES {
-                        let p = std::array::from_fn(|axis| {
-                            (base[axis] as f32 + face.positions[i][axis]) * scale
-                        });
-                        out.push(TerrainVertex::new(
-                            p,
-                            face.uv[i],
-                            layer | OPAQUE_LAYER,
-                            color,
-                            240,
-                        ));
+                } else {
+                    for (face, [dx, dy, dz]) in unit_faces().iter().zip(FACE_STEP) {
+                        if block([x + dx, y + dy, z + dz]).is_none() {
+                            emit(&mut out, face, base, scale, material);
+                        }
                     }
                 }
             }
@@ -158,9 +182,41 @@ fn column(
     out
 }
 
+fn emit(out: &mut Vec<TerrainVertex>, face: &ModelQuad, base: [i32; 3], scale: f32, material: u16) {
+    let layer = face_layer(material, face.facing);
+    let shade = shade(face.facing);
+    let color = u32::from_le_bytes([shade, shade, shade, 255]);
+    for i in TRIANGLES {
+        let p = std::array::from_fn(|axis| (base[axis] as f32 + face.positions[i][axis]) * scale);
+        out.push(TerrainVertex::new(
+            p,
+            face.uv[i],
+            layer | OPAQUE_LAYER,
+            color,
+            240,
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slab_only_covers_lower_half_of_neighboring_cube_face() {
+        let terrain = column(-1..=0, 0..=0, 0..=0, 1., &|[x, y, z]| match (x, y, z) {
+            (-1, 0, 0) => Some(3),
+            (0, 0, 0) => Some(crate::preview_shapes::SLAB_BOTTOM),
+            _ => None,
+        });
+        // Along x=0, only the upper half of the full block is exposed.
+        let seam: Vec<_> = terrain
+            .chunks_exact(6)
+            .filter(|quad| quad.iter().all(|v| v.pos[0] == 0.))
+            .collect();
+        assert_eq!(seam.len(), 2);
+        assert!(seam.iter().flat_map(|q| q.iter()).all(|v| v.pos[1] >= 0.5));
+    }
+
     #[test]
     fn wood_rings_only_face_the_registered_axis() {
         use crate::preview_registry::{BARK, LOG_X, LOG_Y, LOG_Z, RINGS};

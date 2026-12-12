@@ -40,15 +40,29 @@ def chunk_bytes(cx, cz, version):
             material = 1 if (x + z) % 4 else 3
         if z == -8 and -4 <= x <= 4 and 1 <= y <= (3 if x % 2 == 0 else 2):
             material = 2
-        if (x, z) in {(-4, -5), (3, -5)} and 1 <= y <= 3:
+        if (x, z) in {(-4, -5), (3, -5)} and 1 <= y <= 4:
             material = 4
-        if z == -5 and y == 4 and -4 <= x <= 3:
+        if z == -5 and y == 5 and -4 <= x <= 3:
             material = 5
-        if x == 3 and y == 4 and -4 <= z <= -2:
+        if x == 3 and y == 5 and -4 <= z <= -2:
             material = 6
+        if -1 <= x <= 0 and y == 1:
+            if z in (-2, -3, -7):
+                material = 7
+            elif z == -4:
+                material = 8
+            elif z == -5:
+                material = 2
+            elif z == -6:
+                material = 9
         words[i // 16] |= material << ((i % 16) * 4)
     palette = [block(name) for name in ("air", "grass_block", "stone", "dirt")]
     palette += [block("oak_log", (("axis", axis),)) for axis in ("y", "x", "z")]
+    palette.append(block("stone_slab", (("type", "bottom"), ("waterlogged", "false"))))
+    for facing in ("north", "south"):
+        palette.append(block("stone_stairs", (
+            ("facing", facing), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")
+        )))
     states = field(9, "palette", sequence(10, palette))
     states += field(12, "data", struct.pack(">i256Q", len(words), *words))
     section = field(1, "Y", bytes([4])) + field(10, "block_states", states + b"\0") + b"\0"

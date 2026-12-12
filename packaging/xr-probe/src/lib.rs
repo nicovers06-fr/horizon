@@ -12,6 +12,8 @@ mod math;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_registry;
 #[cfg(feature = "horizon-mesh-probe")]
+mod preview_shapes;
+#[cfg(feature = "horizon-mesh-probe")]
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
@@ -361,7 +363,7 @@ pub fn run(
                 {
                     pass.set_world_mesh(&arena.mesh());
                 }
-                let highlight = hit(&arena).map(|h| world::Arena::center(h.cell));
+                let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
                 (tracking, highlight)
             };
             #[cfg(feature = "horizon-mesh-probe")]

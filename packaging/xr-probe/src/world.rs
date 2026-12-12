@@ -202,10 +202,54 @@ impl Arena {
         true
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn preview_solid(&self, cell: [i32; 3]) -> bool {
+        crate::preview_shapes::solid(cell, |p| self.voxel(p))
+    }
+
+    /// Probe locomotion only: grounded half-step up/down, with a bounded
+    /// standing capsule approximation. The original arena keeps its controls.
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn preview_step(&self, at: Vec3, feet: i32) -> Option<i32> {
+        let local = at - ORIGIN;
+        let half = BLOCK * 0.5;
+        let lo = ((local - Vec3::splat(RADIUS)) / half).floor().as_ivec3();
+        let hi = ((local + Vec3::splat(RADIUS)) / half).floor().as_ivec3();
+        let footprint = || (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        // Do not walk off the edge of the loaded patch.
+        if footprint().any(|(x, z)| self.voxel([x.div_euclid(2), -1, z.div_euclid(2)]).is_none()) {
+            return None;
+        }
+        // Six half cells are 1.86 metres. Check the same occupied cells used
+        // by the mesh, rather than treating a slab or stair as a cube.
+        ((feet - 1).max(0)..=feet + 1).rev().find(|&y| {
+            footprint().any(|(x, z)| self.preview_solid([x, y - 1, z]))
+                && footprint()
+                    .all(|(x, z)| (y..y + 6).all(|level| !self.preview_solid([x, level, z])))
+        })
+    }
+
+    pub(crate) fn highlight(&self, cell: [i32; 3]) -> Option<Vec3> {
+        #[cfg(feature = "horizon-mesh-probe")]
+        if self
+            .voxel(cell)
+            .is_some_and(crate::preview_shapes::is_partial)
+        {
+            // The probe's outline is cube-only; do not draw a false bounding box.
+            return None;
+        }
+        Some(Self::center(cell))
+    }
+
     /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
     pub(crate) fn hit(&self, origin: Vec3, ray: Vec3) -> Option<Hit> {
         let ray = ray.try_normalize()?;
-        let grid = (origin - ORIGIN) / BLOCK;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let preview = self.is_preview();
+        #[cfg(not(feature = "horizon-mesh-probe"))]
+        let preview = false;
+        let scale = if preview { BLOCK * 0.5 } else { BLOCK };
+        let grid = (origin - ORIGIN) / scale;
         let mut cell = grid.floor().as_ivec3();
         let mut side = Vec3::splat(f32::INFINITY);
         let mut delta = side;
@@ -215,17 +259,22 @@ impl Arena {
                 continue;
             }
             step[i] = if ray[i] > 0. { 1 } else { -1 };
-            delta[i] = BLOCK / ray[i].abs();
+            delta[i] = scale / ray[i].abs();
             let boundary = cell[i] as f32 + if step[i] > 0 { 1. } else { 0. };
-            side[i] = (boundary - grid[i]) * BLOCK / ray[i];
+            side[i] = (boundary - grid[i]) * scale / ray[i];
         }
         let mut prior = None;
         for _ in 0..64 {
-            if self.voxel(cell.to_array()).is_some() {
+            let point = cell.to_array();
+            #[cfg(feature = "horizon-mesh-probe")]
+            if preview && self.preview_solid(point) {
                 return Some(Hit {
-                    cell: cell.to_array(),
-                    prior,
+                    cell: point.map(|x| x.div_euclid(2)),
+                    prior: None,
                 });
+            }
+            if !preview && self.voxel(point).is_some() {
+                return Some(Hit { cell: point, prior });
             }
             let axis = if side.x <= side.y && side.x <= side.z {
                 0
@@ -315,6 +364,10 @@ pub(crate) struct Player {
     snap: bool,
     editing: [bool; 2],
     initialized: bool,
+    #[cfg(feature = "horizon-mesh-probe")]
+    foot_level: i32,
+    #[cfg(feature = "horizon-mesh-probe")]
+    shown_rise: f32,
 }
 
 impl Player {
@@ -329,6 +382,11 @@ impl Player {
         self.last_time = None;
         self.snap = true;
         self.initialized = true;
+        #[cfg(feature = "horizon-mesh-probe")]
+        {
+            self.foot_level = 0;
+            self.shown_rise = 0.;
+        }
     }
 
     pub(crate) fn tick(
@@ -363,10 +421,29 @@ impl Player {
         let delta = (direction.cross(Vec3::Y) * input.x + direction * input.y) * SPEED * dt;
         let mut position = self.transform().transform_point3(eye);
         for d in [Vec3::X * delta.x, Vec3::Z * delta.z] {
+            #[cfg(feature = "horizon-mesh-probe")]
+            if arena.is_preview() {
+                if d != Vec3::ZERO
+                    && let Some(level) = arena.preview_step(position + d, self.foot_level)
+                {
+                    self.foot_level = level;
+                    self.offset += d;
+                    position += d;
+                }
+                continue;
+            }
             if arena.clear(position + d) {
                 self.offset += d;
                 position += d;
             }
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        if arena.is_preview() {
+            let goal = self.foot_level as f32 * BLOCK * 0.5;
+            // Blend apparent height instead of lifting the camera in one frame.
+            let rise = (goal - self.shown_rise).clamp(-1.6 * dt, 1.6 * dt);
+            self.shown_rise += rise;
+            self.offset.y += rise;
         }
     }
 
@@ -415,15 +492,18 @@ mod tests {
             Some(crate::preview_registry::LOG_Y)
         );
         assert_eq!(
-            scene.voxel([0, 3, -5]),
+            scene.voxel([0, 4, -5]),
             Some(crate::preview_registry::LOG_X)
         );
         assert_eq!(
-            scene.voxel([3, 3, -3]),
+            scene.voxel([3, 4, -3]),
             Some(crate::preview_registry::LOG_Z)
         );
         let preview_mesh = scene.mesh();
-        for layer in [crate::preview_registry::BARK, crate::preview_registry::RINGS] {
+        for layer in [
+            crate::preview_registry::BARK,
+            crate::preview_registry::RINGS,
+        ] {
             assert!(preview_mesh.chunks_exact(24).any(|vertex| {
                 u16::from_le_bytes([vertex[16], vertex[17]])
                     == horizon_assets::terrain_vertex::OPAQUE_LAYER | layer
@@ -451,6 +531,60 @@ mod tests {
         assert!(!scene.is_preview());
         assert_eq!(scene.voxel(cell), Some(3));
         assert_eq!(scene.mesh(), arena_mesh);
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn preview_walking_ascends_descends_and_stops_before_wall() {
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        let mut player = Player::default();
+        let mut max_height = 0.0_f32;
+        let mut heights = Vec::new();
+        for frame in 0..320 {
+            player.tick(
+                &scene,
+                Vec3::ZERO,
+                Vec3::NEG_Z,
+                [Vec2::Y, Vec2::ZERO],
+                frame * 20_000_000,
+                false,
+            );
+            max_height = max_height.max(player.transform().w_axis.y);
+            heights.push(player.foot_level);
+        }
+        let max_level = heights.iter().position(|&y| y == 2).unwrap();
+        assert!(heights[..max_level].contains(&1));
+        assert!(heights[max_level..].contains(&1));
+        assert!((max_height - BLOCK).abs() < 0.001);
+        let at = player.transform().w_axis.truncate();
+        // The near face of block z=-8 is at z=-7. Leave radius clearance.
+        let wall_stop = -7. * BLOCK + RADIUS;
+        assert!(
+            (wall_stop..wall_stop + 0.03).contains(&at.z),
+            "player stopped at {}, expected {}",
+            at.z,
+            wall_stop
+        );
+        assert_eq!(player.foot_level, 1);
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn rays_cross_empty_half_of_slab_and_hit_solid_half() {
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        let launch = ORIGIN + Vec3::new(1.5, 0.25, -2.5) * BLOCK;
+        assert_eq!(scene.hit(launch, Vec3::NEG_X).unwrap().cell, [0, 0, -3]);
+        assert!(
+            scene
+                .hit(launch + Vec3::Y * (0.50 * BLOCK), Vec3::NEG_X)
+                .is_none()
+        );
     }
 
     #[test]

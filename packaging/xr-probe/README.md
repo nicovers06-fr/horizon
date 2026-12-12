@@ -298,3 +298,20 @@ it does not load Minecraft assets. A desktop world's palette entries for
 the sampled sections must all be in this small registry. The original arena
 save, gameplay and preview-file entry points are unchanged. This is not the
 full desktop registry, server loop or dynamic chunk renderer.
+
+### 0.8.0: Walk on slabs and stairs
+
+Install version code 11 over Horizon XR World. Press **B** on the right
+controller. Walk straight along the stone path using the left stick:
+climb the low slabs, ascend a two-step stair to the platform, then descend
+toward the wall. The wall stops movement. Approach slowly for the first
+headset test; press **B** again to return to the original arena.
+
+The stone slab and straight bottom stair states are decoded by Horizon's
+block registry. Exposed model faces are baked by Horizon; the XR probe
+uses the same half-block occupancy for drawing, pointing and thumbstick
+collision. On a step the camera rises or lowers gradually. This fixture
+does not simulate falling, jumping, crouching or real-world room-scale
+collisions. Only dry bottom/top/double slabs and dry straight lower stairs
+are supported in the small preview catalog. The packaged demo is
+read-only and needs no ADB, separate import, or game assets.

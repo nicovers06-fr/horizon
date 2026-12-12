@@ -170,3 +170,15 @@ diagnostic terrain materials; the same oak state yields different end faces
 according to its `axis`. The bundled scene, reached with B, demonstrates
 vertical and horizontal logs without touching the old arena or its writer.
 No complete registry resource/asset pipeline or arbitrary gameplay is claimed.
+
+## XR-03f: Non-cubic terrain and stepped locomotion (0.8.0)
+
+The Quest 3 user screenshot of 0.7.0 showed a visibly distinct end texture
+on the beam; the tops of the posts were physically covered by the beam.
+This next fixture exercises actual partial geometry. Registry state
+selects a half-cell occupancy mask. Horizon's model baker emits the
+exposed halves, including partially occluded faces on neighboring cubes.
+The probe shares that occupancy with the aim ray and grounded movement so
+that low slabs/straight stairs are walkable but a full wall stops motion.
+The arena and its save writer keep their prior behavior. This is a bounded
+proof, not the general Minecraft collision/world simulation.

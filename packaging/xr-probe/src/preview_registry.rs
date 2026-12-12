@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use anyhow::{Context, Result};
 use horizon_core::nbt::{JavaString, Tag};
+
+use crate::preview_shapes::{SLAB_BOTTOM, SLAB_TOP, STAIR_E, STAIR_N, STAIR_S, STAIR_W};
 use horizon_world::{
     DATA_VERSION,
     chunk::{BlockSection, BlockState},
@@ -21,7 +23,7 @@ pub(crate) fn registry() -> &'static BlockRegistry {
     REGISTRY.get_or_init(|| {
         let mut defaults = BTreeMap::new();
         let mut states = Vec::new();
-        let mut state = |name: &str, properties: Option<(&str, &str)>| {
+        let mut state = |name: &str, properties: &[(&str, &str)]| {
             defaults
                 .entry(JavaString::from(name))
                 .or_insert(Tag::Int(states.len() as i32));
@@ -29,7 +31,8 @@ pub(crate) fn registry() -> &'static BlockRegistry {
                 BlockState {
                     name: name.into(),
                     properties: properties
-                        .into_iter()
+                        .iter()
+                        .copied()
                         .map(|(k, v)| (k.into(), v.into()))
                         .collect(),
                 }
@@ -46,13 +49,30 @@ pub(crate) fn registry() -> &'static BlockRegistry {
             "minecraft:cobblestone",
             "minecraft:bedrock",
         ] {
-            state(name, None);
+            state(name, &[]);
         }
         for snowy in ["false", "true"] {
-            state("minecraft:grass_block", Some(("snowy", snowy)));
+            state("minecraft:grass_block", &[("snowy", snowy)]);
         }
         for axis in ["y", "x", "z"] {
-            state("minecraft:oak_log", Some(("axis", axis)));
+            state("minecraft:oak_log", &[("axis", axis)]);
+        }
+        for kind in ["bottom", "top", "double"] {
+            state(
+                "minecraft:stone_slab",
+                &[("type", kind), ("waterlogged", "false")],
+            );
+        }
+        for facing in ["north", "south", "west", "east"] {
+            state(
+                "minecraft:stone_stairs",
+                &[
+                    ("facing", facing),
+                    ("half", "bottom"),
+                    ("shape", "straight"),
+                    ("waterlogged", "false"),
+                ],
+            );
         }
         BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(DATA_VERSION)),
@@ -100,6 +120,19 @@ pub(crate) fn material(id: BlockStateId) -> Option<u16> {
             Some("y") => Some(LOG_Y),
             Some("z") => Some(LOG_Z),
             _ => unreachable!("preview registry defines valid log axes"),
+        },
+        "minecraft:stone_slab" => match state.properties.get("type").map(String::as_str) {
+            Some("bottom") => Some(SLAB_BOTTOM),
+            Some("top") => Some(SLAB_TOP),
+            Some("double") => Some(3),
+            _ => unreachable!("validated slab type"),
+        },
+        "minecraft:stone_stairs" => match state.properties.get("facing").map(String::as_str) {
+            Some("north") => Some(STAIR_N),
+            Some("south") => Some(STAIR_S),
+            Some("west") => Some(STAIR_W),
+            Some("east") => Some(STAIR_E),
+            _ => unreachable!("validated stairs facing"),
         },
         _ => unreachable!("preview registry declares materials only for supported blocks"),
     }
