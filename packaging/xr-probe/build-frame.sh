@@ -16,8 +16,17 @@ cat > "$work/ar" <<'SH'
 #!/bin/sh
 exec zig ar "$@"
 SH
-chmod +x "$work/link" "$work/ar"
-export CC_aarch64_unknown_linux_gnu="$work/link"
+cat > "$work/cc" <<'SH'
+#!/usr/bin/env bash
+# cc-rs adds Rust's LLVM triple. Zig wants its own triple with a glibc floor.
+args=()
+for arg in "$@"; do
+  [[ "$arg" == --target=aarch64-unknown-linux-gnu ]] || args+=("$arg")
+done
+exec zig cc -target aarch64-linux-gnu.2.31 "${args[@]}"
+SH
+chmod +x "$work/link" "$work/cc" "$work/ar"
+export CC_aarch64_unknown_linux_gnu="$work/cc"
 export AR_aarch64_unknown_linux_gnu="$work/ar"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$work/link"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
