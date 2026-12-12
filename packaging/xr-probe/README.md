@@ -629,3 +629,14 @@ table. Both work in the table when valid. Contents of the demo's shared
 table grid are carried between stations and saved without modifying old
 kit or world data. Full recipes and per-station world containers are out
 of scope for this build.
+
+### 0.25.0: Oak slabs
+
+At the table, put three oak planks in a single horizontal row to craft six
+oak slabs ([vanilla recipe reference](https://www.minecraft.net/en-us/article/slab)).
+Collect the result, move it to the hotbar and place it like other blocks.
+Aim at a top face to place a lower slab, or at an underside to place an
+upper slab. Side placement uses the lower half in this prototype; combining
+two slabs in the same cell is not yet implemented. Inventory and terrain
+keep their existing saves. The probe still uses the creative placement
+rules and does not decrement the hotbar when placing blocks.

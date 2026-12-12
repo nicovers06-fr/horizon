@@ -15,6 +15,7 @@ const V1: &[u8; 8] = b"HZKIT001";
 const V2: &[u8; 8] = b"HZKIT002";
 const V3: &[u8; 8] = b"HZKIT003";
 const V4: &[u8; 8] = b"HZKIT004";
+const V5: &[u8; 8] = b"HZKIT005";
 const FILE: &str = "inventory.bin";
 const TEMP: &str = "inventory.tmp";
 const HEADER: usize = V1.len() + 1;
@@ -56,16 +57,19 @@ impl Store {
     pub(crate) fn commit(&self, snapshot: Snapshot) -> Result<()> {
         ensure!(snapshot.active < 9, "invalid active hotbar slot");
         let mut bytes = [0; SIZE];
-        bytes[..V1.len()].copy_from_slice(V4);
+        let slots = snapshot
+            .hotbar
+            .into_iter()
+            .chain(snapshot.storage)
+            .chain(snapshot.craft)
+            .chain(snapshot.bench);
+        let uses_slabs = slots
+            .clone()
+            .flatten()
+            .any(|stack| stack.block == Block::OakSlab);
+        bytes[..V1.len()].copy_from_slice(if uses_slabs { V5 } else { V4 });
         bytes[V1.len()] = snapshot.active as u8;
-        for (pair, slot) in bytes[HEADER..].chunks_exact_mut(2).zip(
-            snapshot
-                .hotbar
-                .into_iter()
-                .chain(snapshot.storage)
-                .chain(snapshot.craft)
-                .chain(snapshot.bench),
-        ) {
+        for (pair, slot) in bytes[HEADER..].chunks_exact_mut(2).zip(slots) {
             if let Some(stack) = slot {
                 ensure!(
                     (1..=CAPACITY).contains(&stack.count),
@@ -78,6 +82,7 @@ impl Store {
                     Block::OakLog => 4,
                     Block::OakPlanks => 5,
                     Block::CraftingTable => 6,
+                    Block::OakSlab => 7,
                 };
                 pair[1] = stack.count;
             }
@@ -87,7 +92,8 @@ impl Store {
 }
 
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
-    let v4 = bytes.starts_with(V4);
+    let v5 = bytes.starts_with(V5);
+    let v4 = v5 || bytes.starts_with(V4);
     let v3 = bytes.starts_with(V3);
     let v2 = bytes.starts_with(V2);
     ensure!(
@@ -124,6 +130,7 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
             4 if v2 || v3 || v4 => Block::OakLog,
             5 if v2 || v3 || v4 => Block::OakPlanks,
             6 if v4 => Block::CraftingTable,
+            7 if v5 => Block::OakSlab,
             _ => anyhow::bail!("unknown creative inventory item"),
         };
         ensure!(

@@ -1,4 +1,4 @@
-//! Standalone first recipe. The full desktop recipe pack isn't bundled here.
+//! Standalone sample recipes. The full desktop recipe pack isn't bundled here.
 use crate::build_palette::Block;
 
 pub(crate) const INPUT: usize = 100;
@@ -50,6 +50,29 @@ pub(crate) fn workbench(grid: &[Option<Stack>], width: usize) -> Option<([usize;
             {
                 return Some((cells, Stack::one(Block::CraftingTable)));
             }
+        }
+    }
+    None
+}
+
+/// Three planks in any one horizontal row of the workbench, no extras.
+pub(crate) fn oak_slabs(grid: &[Option<Stack>], width: usize) -> Option<([usize; 3], Stack)> {
+    if width != 3 || grid.iter().flatten().count() != 3 {
+        return None;
+    }
+    for (row, cells) in grid.chunks_exact(3).enumerate() {
+        if cells
+            .iter()
+            .all(|s| s.is_some_and(|s| s.block == Block::OakPlanks))
+        {
+            let at = row * 3;
+            return Some((
+                [at, at + 1, at + 2],
+                Stack {
+                    block: Block::OakSlab,
+                    count: 6,
+                },
+            ));
         }
     }
     None

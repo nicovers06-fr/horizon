@@ -4,7 +4,9 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
     build_palette::Block,
-    demo_crafting::{BENCH_INPUT, CAPACITY, INPUT, RESULT, Stack, oak_planks, workbench},
+    demo_crafting::{
+        BENCH_INPUT, CAPACITY, INPUT, RESULT, Stack, oak_planks, oak_slabs, workbench,
+    },
     inventory_save::{Snapshot, Store},
 };
 use anyhow::Context;
@@ -278,6 +280,7 @@ impl Inventory {
                     Block::Grass => ["grass block", "bloc herbe", "minecraft:grass_block"],
                     Block::OakLog => ["oak log", "buche de chene", "minecraft:oak_log"],
                     Block::OakPlanks => ["oak planks", "planches de chene", "minecraft:oak_planks"],
+                    Block::OakSlab => ["oak slab", "dalle de chene", "minecraft:oak_slab"],
                     Block::CraftingTable => {
                         ["crafting table", "etabli", "minecraft:crafting_table"]
                     }
@@ -464,6 +467,17 @@ impl Inventory {
         };
         if let Some((slot, output)) = oak_planks(grid) {
             return Some(([Some(slot + offset), None, None, None], output));
+        }
+        if let Some((slots, output)) = oak_slabs(grid, width) {
+            return Some((
+                [
+                    Some(slots[0] + offset),
+                    Some(slots[1] + offset),
+                    Some(slots[2] + offset),
+                    None,
+                ],
+                output,
+            ));
         }
         let (slots, output) = workbench(grid, width)?;
         Some((slots.map(|slot| Some(slot + offset)), output))
@@ -843,6 +857,16 @@ pub(crate) fn slot_art(
 
 fn item(at: Vec2, size: f32, block: Block, emit: &mut impl FnMut(Vec2, Vec2, [f32; 4])) {
     let [r, g, b, a] = block.color();
+    if block == Block::OakSlab {
+        let at = at + Vec2::Y * size * 0.30;
+        emit(
+            at,
+            Vec2::new(size, size * 0.52),
+            [r * 0.62, g * 0.62, b * 0.62, a],
+        );
+        emit(at, Vec2::new(size, size * 0.24), [r, g, b, a]);
+        return;
+    }
     emit(at, Vec2::splat(size), [r * 0.56, g * 0.56, b * 0.56, a]);
     emit(at, Vec2::new(size, size * 0.29), [r, g, b, a]);
     if block == Block::OakLog {
@@ -1275,6 +1299,52 @@ mod tests {
         i.press(TAB_PLAYER);
         assert!(i.recipe().is_none());
         assert_eq!(i.bench[4], Some(Stack::one(Block::OakPlanks)));
+    }
+
+    #[test]
+    fn bench_horizontal_row_crafts_six_saved_slabs_and_leaves_other_stacks_intact() {
+        let root = kit_test_dir("slabs");
+        let regions = root.join("region");
+        let mut i = Inventory::with_storage(Some(&regions));
+        i.open_table();
+        let planks = Stack {
+            block: Block::OakPlanks,
+            count: 2,
+        };
+        i.bench[0] = Some(planks);
+        i.bench[3] = Some(planks);
+        i.bench[6] = Some(planks);
+        assert!(i.recipe().is_none(), "a column is not a recipe");
+        i.bench = [None; 9];
+        i.bench[3..6].fill(Some(planks));
+        i.bench[8] = Some(Stack::one(Block::Stone));
+        assert!(
+            i.recipe().is_none(),
+            "extra ingredients disable the preview"
+        );
+        i.bench[8] = None;
+        let result = i.at(table_slot_min(RESULT) + Vec2::splat(8.)).unwrap();
+        i.press(result);
+        assert_eq!(
+            i.held,
+            Some(Stack {
+                block: Block::OakSlab,
+                count: 6
+            })
+        );
+        i.press(8);
+        drop(i);
+        let i = Inventory::with_storage(Some(&regions));
+        assert_eq!(
+            i.hotbar[8],
+            Some(Stack {
+                block: Block::OakSlab,
+                count: 6
+            })
+        );
+        assert_eq!(i.bench[3..6], [Some(Stack::one(Block::OakPlanks)); 3]);
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

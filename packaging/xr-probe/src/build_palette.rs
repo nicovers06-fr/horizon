@@ -8,10 +8,11 @@ pub(crate) enum Block {
     OakLog,
     OakPlanks,
     CraftingTable,
+    OakSlab,
 }
 
 impl Block {
-    pub(crate) fn material(self, axis: usize) -> u16 {
+    pub(crate) fn material(self, axis: usize, face_sign: i32) -> u16 {
         use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
         match self {
             Self::Stone => 3,
@@ -22,6 +23,8 @@ impl Block {
             Self::OakLog => LOG_Y,
             Self::OakPlanks => OAK_PLANKS,
             Self::CraftingTable => CRAFTING_TABLE,
+            Self::OakSlab if axis == 1 && face_sign < 0 => crate::preview_shapes::OAK_SLAB_TOP,
+            Self::OakSlab => crate::preview_shapes::OAK_SLAB_BOTTOM,
         }
     }
 
@@ -33,6 +36,7 @@ impl Block {
             Self::OakLog => [0.76, 0.52, 0.28, 1.],
             Self::OakPlanks => [0.86, 0.69, 0.45, 1.],
             Self::CraftingTable => [0.74, 0.51, 0.25, 1.],
+            Self::OakSlab => [0.86, 0.69, 0.45, 1.],
         }
     }
 }

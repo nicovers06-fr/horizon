@@ -160,7 +160,9 @@ fn face_layer(material: u16, side: [i32; 3]) -> u16 {
             -1 => PLANK_SPRITE,
             _ => TABLE_SIDE,
         },
-        OAK_PLANKS => PLANK_SPRITE,
+        OAK_PLANKS
+        | crate::preview_shapes::OAK_SLAB_BOTTOM
+        | crate::preview_shapes::OAK_SLAB_TOP => PLANK_SPRITE,
         material if crate::preview_shapes::is_partial(material) => 3,
         _ => material,
     }

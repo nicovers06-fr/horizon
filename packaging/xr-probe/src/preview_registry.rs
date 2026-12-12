@@ -5,7 +5,9 @@ use std::{collections::BTreeMap, sync::OnceLock};
 use anyhow::{Context, Result};
 use horizon_core::nbt::{JavaString, Tag};
 
-use crate::preview_shapes::{SLAB_BOTTOM, SLAB_TOP, STAIR_E, STAIR_N, STAIR_S, STAIR_W};
+use crate::preview_shapes::{
+    OAK_SLAB_BOTTOM, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP, STAIR_E, STAIR_N, STAIR_S, STAIR_W,
+};
 use horizon_world::{
     DATA_VERSION,
     chunk::{BlockSection, BlockState},
@@ -22,22 +24,38 @@ pub(crate) const PLANK_SPRITE: u16 = 6;
 pub(crate) const CRAFTING_TABLE: u16 = 8;
 pub(crate) const TABLE_TOP: u16 = 7;
 pub(crate) const TABLE_SIDE: u16 = 8;
-pub(crate) const WOOD: [u16; 5] = [LOG_Y, LOG_X, LOG_Z, OAK_PLANKS, CRAFTING_TABLE];
+pub(crate) const WOOD: [u16; 7] = [
+    LOG_Y,
+    LOG_X,
+    LOG_Z,
+    OAK_PLANKS,
+    CRAFTING_TABLE,
+    OAK_SLAB_BOTTOM,
+    OAK_SLAB_TOP,
+];
 
 pub(crate) fn wood_tag(material: u16) -> Tag {
-    let (name, axis) = match material {
-        LOG_Y => ("minecraft:oak_log", Some("y")),
-        LOG_X => ("minecraft:oak_log", Some("x")),
-        LOG_Z => ("minecraft:oak_log", Some("z")),
-        OAK_PLANKS => ("minecraft:oak_planks", None),
-        CRAFTING_TABLE => ("minecraft:crafting_table", None),
+    let (name, props): (_, &[(&str, &str)]) = match material {
+        LOG_Y => ("minecraft:oak_log", &[("axis", "y")]),
+        LOG_X => ("minecraft:oak_log", &[("axis", "x")]),
+        LOG_Z => ("minecraft:oak_log", &[("axis", "z")]),
+        OAK_PLANKS => ("minecraft:oak_planks", &[]),
+        CRAFTING_TABLE => ("minecraft:crafting_table", &[]),
+        OAK_SLAB_BOTTOM => (
+            "minecraft:oak_slab",
+            &[("type", "bottom"), ("waterlogged", "false")],
+        ),
+        OAK_SLAB_TOP => (
+            "minecraft:oak_slab",
+            &[("type", "top"), ("waterlogged", "false")],
+        ),
         _ => unreachable!("only declared wood materials have tags"),
     };
     let descriptor = BlockState {
         name: name.into(),
-        properties: axis
-            .into_iter()
-            .map(|axis| ("axis".into(), axis.into()))
+        properties: props
+            .iter()
+            .map(|&(key, val)| (key.into(), val.into()))
             .collect(),
     };
     let registry = registry();
@@ -104,6 +122,12 @@ pub(crate) fn registry() -> &'static BlockRegistry {
         // Append new registry entries; prior preview state IDs stay stable.
         state("minecraft:oak_planks", &[]);
         state("minecraft:crafting_table", &[]);
+        for kind in ["bottom", "top", "double"] {
+            state(
+                "minecraft:oak_slab",
+                &[("type", kind), ("waterlogged", "false")],
+            );
+        }
         BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(DATA_VERSION)),
             ("states", Tag::List(states)),
@@ -152,6 +176,12 @@ pub(crate) fn material(id: BlockStateId) -> Option<u16> {
             Some("y") => Some(LOG_Y),
             Some("z") => Some(LOG_Z),
             _ => unreachable!("preview registry defines valid log axes"),
+        },
+        "minecraft:oak_slab" => match state.properties.get("type").map(String::as_str) {
+            Some("bottom") => Some(OAK_SLAB_BOTTOM),
+            Some("top") => Some(OAK_SLAB_TOP),
+            Some("double") => Some(OAK_PLANKS),
+            _ => unreachable!("validated oak slab type"),
         },
         "minecraft:stone_slab" => match state.properties.get("type").map(String::as_str) {
             Some("bottom") => Some(SLAB_BOTTOM),

@@ -6,11 +6,13 @@ pub(crate) const STAIR_N: u16 = 18;
 pub(crate) const STAIR_S: u16 = 19;
 pub(crate) const STAIR_W: u16 = 20;
 pub(crate) const STAIR_E: u16 = 21;
+pub(crate) const OAK_SLAB_BOTTOM: u16 = 22;
+pub(crate) const OAK_SLAB_TOP: u16 = 23;
 
 pub(crate) fn mask(material: u16) -> u8 {
     match material {
-        SLAB_BOTTOM => 0x0f,
-        SLAB_TOP => 0xf0,
+        SLAB_BOTTOM | OAK_SLAB_BOTTOM => 0x0f,
+        SLAB_TOP | OAK_SLAB_TOP => 0xf0,
         STAIR_N => 0x3f,
         STAIR_S => 0xcf,
         STAIR_W => 0x5f,

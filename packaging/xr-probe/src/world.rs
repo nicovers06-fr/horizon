@@ -390,10 +390,10 @@ impl Arena {
         let full = Vec3::splat(BLOCK);
         #[cfg(feature = "horizon-mesh-probe")]
         let (center, full) = match _material {
-            crate::preview_shapes::SLAB_BOTTOM => {
+            crate::preview_shapes::SLAB_BOTTOM | crate::preview_shapes::OAK_SLAB_BOTTOM => {
                 (center - Vec3::Y * BLOCK * 0.25, full.with_y(BLOCK * 0.5))
             }
-            crate::preview_shapes::SLAB_TOP => {
+            crate::preview_shapes::SLAB_TOP | crate::preview_shapes::OAK_SLAB_TOP => {
                 (center + Vec3::Y * BLOCK * 0.25, full.with_y(BLOCK * 0.5))
             }
             // Stairs keep the selection box of their owning voxel.
@@ -532,9 +532,10 @@ impl Arena {
             // against the same collision predicate; only queue accepted edits.
             let previous = self.voxel(p);
             #[cfg(feature = "horizon-mesh-probe")]
-            let material = self
-                .build_block
-                .material(hit.placement_face().map(PlacementFace::axis).unwrap_or(1));
+            let material = self.build_block.material(
+                hit.placement_face().map(PlacementFace::axis).unwrap_or(1),
+                hit.placement_face().map_or(1, |face| face.sign),
+            );
             #[cfg(not(feature = "horizon-mesh-probe"))]
             let material = 3;
             self.set(p, Some(material));
@@ -599,8 +600,10 @@ impl Arena {
             return false;
         }
         let after = place.then(|| {
-            self.build_block
-                .material(hit.placement_face().map(PlacementFace::axis).unwrap_or(1))
+            self.build_block.material(
+                hit.placement_face().map(PlacementFace::axis).unwrap_or(1),
+                hit.placement_face().map_or(1, |face| face.sign),
+            )
         });
         let base = stream.get(target);
         if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
@@ -1389,6 +1392,43 @@ mod tests {
         drop(reloaded);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn oak_slab_stays_a_half_block_after_arena_reload() {
+        use crate::preview_shapes::{OAK_SLAB_BOTTOM, OAK_SLAB_TOP, solid};
+        let root = demo_test_dir("arena-slab");
+        let cases = [
+            ([2, 0, 0], [2, -1, 0], OAK_SLAB_BOTTOM),
+            ([2, 1, 1], [2, 2, 1], OAK_SLAB_TOP),
+        ];
+        {
+            let mut arena = Arena::default();
+            arena.load(root.clone()).unwrap();
+            arena.select_build_block(Block::OakSlab);
+            for (place, against, id) in cases {
+                assert!(arena.edit(
+                    Hit {
+                        cell: against,
+                        prior: Some(place)
+                    },
+                    true,
+                    Vec3::new(-1.5, 0., 0.5)
+                ));
+                assert_eq!(arena.voxel(place), Some(id));
+            }
+        }
+        let mut arena = Arena::default();
+        arena.load(root.clone()).unwrap();
+        for (place, _, id) in cases {
+            assert_eq!(arena.voxel(place), Some(id));
+            let [x, y, z] = place.map(|n| 2 * n);
+            assert_eq!(solid([x, y, z], |p| arena.voxel(p)), id == OAK_SLAB_BOTTOM);
+            assert_eq!(solid([x, y + 1, z], |p| arena.voxel(p)), id == OAK_SLAB_TOP);
+        }
+        drop(arena);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(feature = "horizon-chunk-probe")]
     #[test]
     fn corrupt_region_leaves_the_temporary_arena_playable_and_original_bytes_untouched() {

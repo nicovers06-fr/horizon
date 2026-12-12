@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::private_save;
+use crate::{
+    preview_shapes::{OAK_SLAB_BOTTOM, OAK_SLAB_TOP},
+    private_save,
+};
 use anyhow::{Context, Result, ensure};
 
 pub(crate) type Edits = BTreeMap<[i32; 3], Option<u16>>;
@@ -15,6 +18,7 @@ const V1: &[u8; 8] = b"HZDEMO01";
 const V2: &[u8; 8] = b"HZDEMO02";
 const V3: &[u8; 8] = b"HZDEMO03";
 const V4: &[u8; 8] = b"HZDEMO04";
+const V5: &[u8; 8] = b"HZDEMO05";
 const HEADER: usize = V1.len() + 4;
 // Keep the original file path; the header identifies its encoding.
 const RECORD: usize = 13;
@@ -51,13 +55,21 @@ impl Store {
         let mut bytes = Vec::with_capacity(HEADER + edits.len() * RECORD);
         use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS, WOOD};
         let uses_wood = edits.values().flatten().any(|id| WOOD.contains(id));
-        bytes.extend_from_slice(if edits.values().any(|&v| v == Some(CRAFTING_TABLE)) {
-            V4
-        } else if uses_wood {
-            V3
-        } else {
-            V2
-        });
+        bytes.extend_from_slice(
+            if edits
+                .values()
+                .flatten()
+                .any(|id| matches!(*id, OAK_SLAB_BOTTOM | OAK_SLAB_TOP))
+            {
+                V5
+            } else if edits.values().any(|&v| v == Some(CRAFTING_TABLE)) {
+                V4
+            } else if uses_wood {
+                V3
+            } else {
+                V2
+            },
+        );
         bytes.extend_from_slice(&(edits.len() as u32).to_le_bytes());
         for (position, material) in edits {
             for axis in position {
@@ -73,6 +85,8 @@ impl Store {
                 Some(LOG_Z) => 6,
                 Some(OAK_PLANKS) => 7,
                 Some(CRAFTING_TABLE) => 8,
+                Some(OAK_SLAB_BOTTOM) => 9,
+                Some(OAK_SLAB_TOP) => 10,
                 _ => anyhow::bail!("unsupported generated demo edit material"),
             });
         }
@@ -86,11 +100,13 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
             && (bytes.starts_with(V1)
                 || bytes.starts_with(V2)
                 || bytes.starts_with(V3)
-                || bytes.starts_with(V4)),
+                || bytes.starts_with(V4)
+                || bytes.starts_with(V5)),
         "unknown or oversized generated demo save"
     );
     use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
-    let v4 = bytes.starts_with(V4);
+    let v5 = bytes.starts_with(V5);
+    let v4 = v5 || bytes.starts_with(V4);
     let v3 = v4 || bytes.starts_with(V3);
     let v2_or_later = v3 || bytes.starts_with(V2);
     let count = u32::from_le_bytes(bytes[8..HEADER].try_into()?) as usize;
@@ -119,6 +135,8 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
             6 if v3 => Some(LOG_Z),
             7 if v3 => Some(OAK_PLANKS),
             8 if v4 => Some(CRAFTING_TABLE),
+            9 if v5 => Some(OAK_SLAB_BOTTOM),
+            10 if v5 => Some(OAK_SLAB_TOP),
             _ => anyhow::bail!("unknown generated demo edit material"),
         };
         ensure!(
@@ -131,6 +149,33 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn slab_halves_and_older_materials_round_trip_together() {
+        use super::*;
+        let root = std::env::temp_dir().join(format!(
+            "horizon-xr-slab-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let regions = root.join("region");
+        let (store, _) = Store::open(&regions).unwrap();
+        let edits = Edits::from([
+            ([0, 0, 0], Some(3)),
+            ([1, 0, 0], Some(crate::preview_registry::CRAFTING_TABLE)),
+            ([2, 0, 0], Some(OAK_SLAB_BOTTOM)),
+            ([3, 0, 0], Some(OAK_SLAB_TOP)),
+        ]);
+        store.commit(&edits).unwrap();
+        drop(store);
+        let (store, reloaded) = Store::open(&regions).unwrap();
+        assert_eq!(edits, reloaded);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn reads_old_stone_and_air_without_reinterpreting_coordinates() {
         let v1 = b"HZDEMO01\x02\0\0\0\xff\xff\xff\xff\0\0\0\0\x05\0\0\0\x01\x03\0\0\0\x01\0\0\0\xfe\xff\xff\xff\0";
