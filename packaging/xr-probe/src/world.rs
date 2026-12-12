@@ -134,12 +134,27 @@ impl Arena {
 
     #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn load_preview(&mut self, path: &std::path::Path) -> anyhow::Result<bool> {
-        let Some(patch) = crate::region_preview::Patch::open(path)? else {
+        let Some(source) = crate::region_preview::DiskPreview::open(path)? else {
             return Ok(false);
         };
-        self.preview = Some(patch);
-        self.mesh_cache = Default::default();
+        self.apply_preview(source)?;
         Ok(true)
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn apply_preview(
+        &mut self,
+        source: crate::region_preview::DiskPreview,
+    ) -> anyhow::Result<()> {
+        if let Some(rows) = source.rows {
+            self.stream = Some(crate::preview_stream::Stream::disk(source, rows)?);
+            self.preview = None;
+        } else {
+            self.preview = Some(source.patch()?);
+            self.stream = None;
+        }
+        self.mesh_cache = Default::default();
+        Ok(())
     }
 
     #[cfg(feature = "horizon-chunk-probe")]

@@ -32,48 +32,11 @@ impl Patch {
         self.0.get(&cell).copied()
     }
 
-    /// The sample directory contains origin.txt and the original region/ files
-    /// (copied after closing the source world). No writes or game session locks.
+    #[cfg(test)]
     pub(crate) fn open(world: &Path) -> Result<Option<Self>> {
-        let marker = world.join("origin.txt");
-        let file = match fs::symlink_metadata(&marker) {
-            Ok(meta) if meta.is_file() => File::open(marker)?,
-            Ok(_) => anyhow::bail!("origin.txt must be a regular file"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let mut text = String::new();
-        file.take(129).read_to_string(&mut text)?;
-        ensure!(text.len() <= 128, "origin.txt is too long");
-        let coords = text
-            .split_whitespace()
-            .map(str::parse::<i32>)
-            .collect::<Result<Vec<_>, _>>()?;
-        let [ox, oy, oz] = <[i32; 3]>::try_from(coords)
-            .map_err(|_| anyhow::anyhow!("origin.txt needs X Y Z ground coordinates"))?;
-        let mut regions = HashMap::new();
-        let dir = world.join("region");
-        Self::from_chunks([ox, oy, oz], Z, |key| {
-            let (cx, cz) = (key.x, key.z);
-            let region = (cx >> 5, cz >> 5);
-            let file = match regions.entry(region) {
-                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
-                    let meta = fs::symlink_metadata(&path)
-                        .with_context(|| format!("inspect region {}", path.display()))?;
-                    ensure!(meta.is_file() && meta.len() >= 8192, "invalid Anvil file");
-                    e.insert(RegionFile::open(&path)?)
-                }
-            };
-            // Only inline chunk records are supported by this preview.
-            let external = dir.join(format!("c.{cx}.{cz}.mcc"));
-            ensure!(
-                matches!(fs::symlink_metadata(external), Err(e) if e.kind() == io::ErrorKind::NotFound),
-                "external chunk payloads are not supported"
-            );
-            file.read(key)?.context("missing preview chunk")
-        }).and_then(Self::validate_spawn).map(Some)
+        DiskPreview::open(world)?
+            .map(|source| source.patch())
+            .transpose()
     }
 
     pub(crate) fn bundled_row(row: i32) -> Result<Self> {
@@ -176,16 +139,91 @@ impl Patch {
     }
 }
 
+/// A preview points to a copy of the world's read-only region files.
+#[derive(Clone)]
+pub(crate) struct DiskPreview {
+    world: std::path::PathBuf,
+    origin: [i32; 3],
+    pub(crate) rows: Option<i32>,
+}
+
+impl DiskPreview {
+    pub(crate) fn open(world: &Path) -> Result<Option<Self>> {
+        let marker = world.join("origin.txt");
+        let file = match fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => File::open(marker)?,
+            Ok(_) => anyhow::bail!("origin.txt must be a regular file"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut text = String::new();
+        file.take(129).read_to_string(&mut text)?;
+        ensure!(text.len() <= 128, "origin.txt is too long");
+        let coords = text
+            .split_whitespace()
+            .map(str::parse::<i32>)
+            .collect::<Result<Vec<_>, _>>()?;
+        let (origin, rows) = match coords.as_slice() {
+            [x, y, z] => ([*x, *y, *z], None),
+            [x, y, z, rows @ 2..=64] if *z >= -29_999_980 + (rows - 1) * 16 => {
+                ([*x, *y, *z], Some(*rows))
+            }
+            _ => anyhow::bail!(
+                "origin.txt needs X Y Z ground coordinates and optionally 2–64 rows within the world border"
+            ),
+        };
+        Ok(Some(Self {
+            world: world.into(),
+            origin,
+            rows,
+        }))
+    }
+
+    pub(crate) fn patch(&self) -> Result<Patch> {
+        self.decode(Z)?.validate_spawn()
+    }
+
+    pub(crate) fn row(&self, row: i32) -> Result<Patch> {
+        self.decode(row * 16..=(row * 16 + 15).min(3))
+    }
+
+    fn decode(&self, zs: std::ops::RangeInclusive<i32>) -> Result<Patch> {
+        let mut regions = HashMap::new();
+        let dir = self.world.join("region");
+        Patch::from_chunks(self.origin, zs, |key| {
+            let (cx, cz) = (key.x, key.z);
+            let region = (cx >> 5, cz >> 5);
+            let file = match regions.entry(region) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
+                    let meta = fs::symlink_metadata(&path)
+                        .with_context(|| format!("inspect region {}", path.display()))?;
+                    ensure!(meta.is_file() && meta.len() >= 8192, "invalid Anvil file");
+                    e.insert(RegionFile::open(&path)?)
+                }
+            };
+            // Only inline chunk records are supported by this preview.
+            let external = dir.join(format!("c.{cx}.{cz}.mcc"));
+            ensure!(
+                matches!(fs::symlink_metadata(external), Err(e) if e.kind() == io::ErrorKind::NotFound),
+                "external chunk payloads are not supported"
+            );
+            file.read(key)?.context("missing preview chunk")
+        })
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use horizon_core::nbt::{JavaString, NamedTag};
     use horizon_world::{DATA_VERSION, chunk::PalettedContainer};
 
-    struct Fixture(std::path::PathBuf);
+    pub(crate) struct Fixture(pub(crate) std::path::PathBuf);
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             use std::sync::atomic::{AtomicU64, Ordering};
             static N: AtomicU64 = AtomicU64::new(0);
             let dir = std::env::temp_dir().join(format!(
@@ -197,7 +235,7 @@ mod tests {
             Self(dir)
         }
 
-        fn write(&self, x: i32, z: i32, raised: &str) -> std::path::PathBuf {
+        pub(crate) fn write(&self, x: i32, z: i32, raised: &str) -> std::path::PathBuf {
             let state = |name| Tag::compound([("Name", Tag::String(JavaString::from(name)))]);
             let mut section = PalettedContainer::uniform(state("minecraft:air"), 4096, 4).unwrap();
             for cell in 0..256 {

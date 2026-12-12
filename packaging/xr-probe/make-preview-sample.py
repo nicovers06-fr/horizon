@@ -82,20 +82,25 @@ def chunk_bytes(cx, cz, version):
     return zlib.compress(root)
 
 
-def region(cx, cz, version):
-    compressed = chunk_bytes(cx, cz, version)
-    record = struct.pack(">IB", len(compressed) + 1, 2) + compressed
+def region(cx, rows, version):
     header = bytearray(8192)
-    slot = (cx & 31) + (cz & 31) * 32
-    sectors = (len(record) + 4095) // 4096
-    struct.pack_into(">I", header, slot * 4, (2 << 8) | sectors)
-    return bytes(header) + record.ljust(sectors * 4096, b"\0")
+    data = bytearray()
+    for cz in rows:
+        compressed = chunk_bytes(cx, cz, version)
+        record = struct.pack(">IB", len(compressed) + 1, 2) + compressed
+        slot = (cx & 31) + (cz & 31) * 32
+        sectors = (len(record) + 4095) // 4096
+        offset = 2 + len(data) // 4096
+        struct.pack_into(">I", header, slot * 4, (offset << 8) | sectors)
+        data += record.ljust(sectors * 4096, b"\0")
+    return bytes(header + data)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="directory to create; must not exist")
     parser.add_argument("--rust", action="store_true", help="generate a Rust source module instead")
+    parser.add_argument("--stream", action="store_true", help="generate the full seven-row Anvil trail")
     args = parser.parse_args()
     version_file = Path(__file__).resolve().parents[2] / "crates/horizon-core/src/version.rs"
     version = int(re.search(r"pub const DATA_VERSION: i32 = (\d+);", version_file.read_text())[1])
@@ -117,9 +122,11 @@ def main():
     out.mkdir()
     (out / "region").mkdir()
     for x in (-1, 0):
-        for z in (-1, 0):
-            (out / "region" / f"r.{x}.{z}.mca").write_bytes(region(x, z, version))
-    (out / "origin.txt").write_text("0 64 0\n", encoding="ascii")
+        (out / "region" / f"r.{x}.-1.mca").write_bytes(
+            region(x, range(-6 if args.stream else -1, 0), version)
+        )
+        (out / "region" / f"r.{x}.0.mca").write_bytes(region(x, [0], version))
+    (out / "origin.txt").write_text("0 64 0 7\n" if args.stream else "0 64 0\n", encoding="ascii")
 
 
 if __name__ == "__main__":

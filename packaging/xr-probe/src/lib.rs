@@ -51,7 +51,16 @@ fn info(message: std::fmt::Arguments<'_>) {
 /// Check the exact same preview loader as the XR entry point, without a headset.
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
 pub fn check_preview(dir: &std::path::Path) -> Result<()> {
-    region_preview::Patch::open(dir)?.context("missing preview origin.txt")?;
+    let source = region_preview::DiskPreview::open(dir)?.context("missing preview origin.txt")?;
+    let mut scene = world::Arena::default();
+    scene.apply_preview(source.clone())?;
+    if let Some(rows) = source.rows {
+        for row in (1 - rows)..=-2 {
+            source
+                .row(row)
+                .with_context(|| format!("validate preview row {row}"))?;
+        }
+    }
     Ok(())
 }
 

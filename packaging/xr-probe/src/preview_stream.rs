@@ -1,4 +1,4 @@
-//! Bounded, read-only sample streaming. Decode on a worker; publish complete
+//! Bounded, read-only Anvil streaming. Decode on a worker; publish complete
 //! windows between frames and keep the last valid terrain on any failure.
 use std::{
     collections::BTreeMap,
@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use crate::region_preview::Patch;
+use crate::region_preview::{DiskPreview, Patch};
 
 const FIRST: i32 = -6;
 const LAST: i32 = 0;
@@ -21,6 +21,7 @@ type Rows = BTreeMap<i32, Arc<Patch>>;
 type Reply = (Vec<i32>, Result<Rows>);
 
 pub(crate) struct Stream {
+    first: i32,
     spawn: Rows,
     visible: Rows,
     ready: Rows,
@@ -33,9 +34,20 @@ pub(crate) struct Stream {
 
 impl Stream {
     pub(crate) fn new() -> Result<Self> {
+        Self::with_loader(FIRST, Patch::bundled_row)
+    }
+
+    pub(crate) fn disk(source: DiskPreview, rows: i32) -> Result<Self> {
+        Self::with_loader(1 - rows, move |row| source.row(row))
+    }
+
+    fn with_loader(
+        first: i32,
+        load: impl Fn(i32) -> Result<Patch> + Send + 'static,
+    ) -> Result<Self> {
         let spawn = START
             .into_iter()
-            .map(|row| Ok((row, Arc::new(Patch::bundled_row(row)?))))
+            .map(|row| Ok((row, Arc::new(load(row)?))))
             .collect::<Result<Rows>>()?;
         ensure!(
             [-1, 0]
@@ -44,7 +56,7 @@ impl Stream {
                     let p = &spawn[&z.div_euclid(16)];
                     p.get([x, -1, z]).is_some() && (0..=2).all(|y| p.get([x, y, z]).is_none())
                 })),
-            "bundled region spawn needs floor and clearance"
+            "preview region spawn needs floor and clearance"
         );
         let visible = spawn.clone();
         let (send, receive) = mpsc::channel::<Vec<i32>>();
@@ -56,8 +68,8 @@ impl Stream {
                     let decoded = rows
                         .iter()
                         .map(|&row| {
-                            let patch = Patch::bundled_row(row)
-                                .with_context(|| format!("sample chunk row {row}"))?;
+                            let patch =
+                                load(row).with_context(|| format!("preview chunk row {row}"))?;
                             Ok((row, Arc::new(patch)))
                         })
                         .collect();
@@ -68,6 +80,7 @@ impl Stream {
             })
             .context("start XR chunk decoder")?;
         Ok(Self {
+            first,
             spawn,
             visible,
             ready: Rows::new(),
@@ -96,8 +109,8 @@ impl Stream {
     }
 
     pub(crate) fn update(&mut self, z: i32) -> bool {
-        let center = z.div_euclid(16).clamp(FIRST, LAST);
-        let wanted = (center - 1).max(FIRST)..=(center + 1).min(LAST);
+        let center = z.div_euclid(16).clamp(self.first, LAST);
+        let wanted = (center - 1).max(self.first)..=(center + 1).min(LAST);
         let reply = self.reply.try_recv().ok();
         if reply.is_none() && (self.pending || self.visible.keys().copied().eq(wanted.clone())) {
             return false;
@@ -156,7 +169,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn load(stream: &mut Stream, z: i32) {
+    fn publish_worker_reply(stream: &mut Stream, z: i32) -> bool {
         assert!(!stream.update(z), "do not publish an incomplete window");
         // Wait without sleeps for the worker result, then put it back through
         // the same publication path the frame loop uses.
@@ -164,8 +177,44 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(result).unwrap();
         let original = std::mem::replace(&mut stream.reply, rx);
-        assert!(stream.update(z));
+        let published = stream.update(z);
         stream.reply = original;
+        published
+    }
+
+    fn load(stream: &mut Stream, z: i32) {
+        assert!(publish_worker_reply(stream, z));
+    }
+
+    #[test]
+    fn streams_copied_regions_without_writing_or_publishing_a_partial_window() {
+        use crate::region_preview::tests::Fixture;
+        use std::{collections::BTreeMap, fs};
+
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("origin.txt"), "0 64 0 4").unwrap();
+        let mut files = BTreeMap::new();
+        // Row -3 is declared but missing. Startup should only load -1 and 0.
+        for x in [-1, 0] {
+            for z in -2..=0 {
+                let file = fixture.write(x, z, "minecraft:cobblestone");
+                files.insert(file.clone(), fs::read(file).unwrap());
+            }
+        }
+        let source = DiskPreview::open(&fixture.0).unwrap().unwrap();
+        let rows = source.rows.unwrap();
+        let mut stream = Stream::disk(source, rows).unwrap();
+        assert_eq!(stream.z_range(), -16..=3);
+        assert_eq!(stream.get([0, -1, -22]), None);
+        load(&mut stream, -8);
+        assert_eq!(stream.z_range(), -32..=3);
+        assert_eq!(stream.get([0, -1, -22]), Some(0));
+        assert!(!publish_worker_reply(&mut stream, -22));
+        assert_eq!(stream.z_range(), -32..=3);
+        assert_eq!(stream.get([0, -1, -22]), Some(0));
+        for (path, original) in files {
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
     }
 
     #[test]

@@ -69,6 +69,8 @@ jobs:
           preview="$RUNNER_TEMP/horizon-xr-preview"
           python3 make-preview-sample.py "$preview"
           HORIZON_XR_PREVIEW="$preview" cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview
+          python3 make-preview-sample.py --stream "$preview-stream"
+          HORIZON_XR_PREVIEW="$preview-stream" cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |

@@ -343,3 +343,20 @@ each eye; the aim ray, terrain positions, and save data are unchanged.
 Install version code 13 in place. Press **B**, pass through the opening
 to the right of the wall, and aim at a pillar beyond the courtyard.
 The outline should keep following a full block's edges as you move.
+
+### Stream a copied Anvil preview from disk
+
+The optional fourth integer in `origin.txt` selects 2 to 64 rows of
+16 blocks each, including the row at local Z=0. For example, `0 64 0 7`
+loads a bounded strip from local Z=-96 to +3. The first two rows must
+contain a valid starting area; the remaining rows are read by a worker
+as the player approaches. The last intact window stays available if a
+later chunk is missing or invalid. Three-value markers still use the
+original short preview.
+
+Use `make-preview-sample.py --stream DIRECTORY` for an original Anvil
+fixture covering all seven rows, and `--check-preview` to validate all
+declared rows without an OpenXR runtime. The limited block catalog still
+applies. Files remain read-only, and the bundled B-button demo and private
+arena saves are unchanged. Importing user files directly on the headset
+without a computer is a separate step, not included here.
