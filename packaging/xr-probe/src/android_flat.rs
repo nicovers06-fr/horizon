@@ -1,0 +1,595 @@
+//! Phone-only NativeActivity input, Vulkan swapchain and monoscopic view.
+use std::time::{Duration, Instant};
+
+use android_activity::{
+    AndroidApp, InputStatus, MainEvent, PollEvent,
+    input::{InputEvent, MotionAction, Source},
+    ndk::native_window::NativeWindow,
+};
+use anyhow::{Context, Result};
+use glam::{Mat4, Vec2, Vec3};
+use jni::{
+    JavaVM, jni_sig, jni_str,
+    objects::{JObject, JValue},
+    refs::Global,
+};
+use raw_window_handle::{AndroidNdkWindowHandle, RawWindowHandle};
+
+use crate::{
+    flat_controls::{Action, Controls, Layout},
+    terrain::{DEPTH, SKY, Terrain, reverse},
+    world::{Arena, ORIGIN, Player, SampleSwitch},
+};
+
+pub(crate) fn is_headset(app: &AndroidApp) -> Result<bool> {
+    JavaVM::singleton()?.attach_current_thread_for_scope(|env| -> Result<_> {
+        let raw = app.activity_as_ptr().cast();
+        // SAFETY: android-activity owns this global reference for android_main.
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        let pm = env
+            .call_method(
+                &activity,
+                jni_str!("getPackageManager"),
+                jni_sig!("()Landroid/content/pm/PackageManager;"),
+                &[],
+            )?
+            .l()?;
+        let feature = env.new_string("android.hardware.vr.headtracking")?;
+        if env
+            .call_method(
+                &pm,
+                jni_str!("hasSystemFeature"),
+                jni_sig!("(Ljava/lang/String;)Z"),
+                &[JValue::Object(feature.as_ref())],
+            )?
+            .z()?
+        {
+            return Ok(true);
+        }
+        let service = env.new_string("uimode")?;
+        let ui = env
+            .call_method(
+                &activity,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(service.as_ref())],
+            )?
+            .l()?;
+        // Android Configuration.UI_MODE_TYPE_VR_HEADSET.
+        Ok(!ui.is_null()
+            && env
+                .call_method(&ui, jni_str!("getCurrentModeType"), jni_sig!("()I"), &[])?
+                .i()?
+                == 7)
+    })
+}
+
+pub(crate) fn finish(app: &AndroidApp) {
+    let finish = || -> Result<()> {
+        JavaVM::singleton()?.attach_current_thread_for_scope(|env| -> Result<()> {
+            let raw = app.activity_as_ptr().cast();
+            // SAFETY: the NativeActivity still owns this reference.
+            let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+            env.call_method(&activity, jni_str!("finish"), jni_sig!("()V"), &[])?;
+            Ok(())
+        })
+    };
+    if let Err(error) = finish() {
+        log::warn!("Could not close the flat activity: {error:#}");
+    }
+}
+
+pub(crate) fn run(
+    app: &AndroidApp,
+    save: Option<std::path::PathBuf>,
+    preview: Option<std::path::PathBuf>,
+) -> Result<()> {
+    let mut scene = Arena::default();
+    if let Some(path) = preview
+        && let Err(error) = scene.load_preview(&path)
+    {
+        log::warn!("Horizon Android preview rejected: {error:#}");
+    }
+    if !scene.is_preview()
+        && let Some(save) = save
+        && let Err((_, error)) = scene.load(save)
+    {
+        log::warn!("Horizon Android storage unavailable: {error:#}");
+    }
+    let mut sample = SampleSwitch::new()?;
+    let mut player = Player::default();
+    let mut controls = Controls::default();
+    let mut renderer: Option<Renderer> = None;
+    let mut has_window = false;
+    let mut focused = false;
+    let mut resumed = false;
+    let mut destroyed = false;
+    let mut yaw = 0.0_f32;
+    let mut pitch = -0.15_f32;
+    let start = Instant::now();
+    let mut last = start;
+
+    while !destroyed {
+        let active = has_window && focused && resumed;
+        app.poll_events(if active { Some(Duration::ZERO) } else { None }, |event| {
+            if let PollEvent::Main(event) = event {
+                match event {
+                    MainEvent::InitWindow { .. } => has_window = true,
+                    MainEvent::TerminateWindow { .. } => {
+                        renderer = None; // Drop the surface before Android clears the window.
+                        has_window = false;
+                    }
+                    MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. } => {
+                        controls.clear();
+                        player.pause();
+                    }
+                    MainEvent::GainedFocus => focused = true,
+                    MainEvent::LostFocus => focused = false,
+                    MainEvent::Resume { .. } => resumed = true,
+                    MainEvent::Pause => resumed = false,
+                    MainEvent::Destroy => destroyed = true,
+                    _ => {}
+                }
+                if !has_window || !focused || !resumed {
+                    controls.clear();
+                    player.pause();
+                    last = Instant::now();
+                }
+            }
+        });
+        if destroyed {
+            break;
+        }
+
+        if has_window
+            && renderer.is_none()
+            && let Some(window) = app.native_window()
+            && dimensions(&window).is_some()
+        {
+            renderer = Some(Renderer::new(window, &scene)?);
+        }
+        let layout = renderer
+            .as_ref()
+            .and_then(|r| dimensions(&r.window))
+            .map(|(w, h)| Layout::new(w, h));
+        let active = focused && resumed && layout.is_some();
+
+        if let Ok(mut events) = app.input_events_iter() {
+            while events.next(|event| {
+                let (Some(layout), InputEvent::MotionEvent(event)) =
+                    (layout.as_ref().filter(|_| active), event)
+                else {
+                    return InputStatus::Unhandled;
+                };
+                if !matches!(event.source(), Source::Touchscreen | Source::Mouse) {
+                    return InputStatus::Unhandled;
+                }
+                match event.action() {
+                    MotionAction::Down | MotionAction::PointerDown => {
+                        let p = event.pointer_at_index(event.pointer_index());
+                        controls.down(layout, p.pointer_id(), Vec2::new(p.x(), p.y()));
+                    }
+                    MotionAction::Up | MotionAction::PointerUp => {
+                        controls.up(event.pointer_at_index(event.pointer_index()).pointer_id());
+                    }
+                    MotionAction::Move => {
+                        for p in event.pointers() {
+                            controls.motion(layout, p.pointer_id(), Vec2::new(p.x(), p.y()));
+                        }
+                    }
+                    MotionAction::Cancel => controls.clear(),
+                    _ => return InputStatus::Unhandled,
+                }
+                InputStatus::Handled
+            }) {}
+        }
+
+        let (Some(r), Some(layout)) = (renderer.as_mut(), layout) else {
+            if has_window {
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            continue;
+        };
+        if !active {
+            continue;
+        }
+        let now = Instant::now();
+        let delta = now.duration_since(last).as_secs_f32().min(0.04);
+        last = now;
+        let [place, remove, toggle, home] = controls.take_actions();
+        let switched = sample.update(Some(false), &mut scene)
+            | (toggle && sample.update(Some(true), &mut scene));
+        let reset = home || switched;
+        let mut dirty = switched;
+        if reset {
+            yaw = 0.;
+            pitch = -0.15;
+            dirty |= scene.reset_stream();
+        }
+        let look = controls.axes[1];
+        if look.length_squared() > 0.0324 {
+            yaw = (yaw - look.x * delta * 2.4).rem_euclid(std::f32::consts::TAU);
+            pitch = (pitch + look.y * delta * 1.8).clamp(-1.48, 1.48);
+        }
+        let heading = Vec3::new(-yaw.sin(), 0., -yaw.cos());
+        let forward = heading * pitch.cos() + Vec3::Y * pitch.sin();
+        if reset {
+            player.align(Vec3::ZERO, Vec3::NEG_Z);
+        }
+        player.tick(
+            &scene,
+            Vec3::ZERO,
+            heading,
+            [controls.axes[0], Vec2::ZERO],
+            now.duration_since(start).as_nanos().min(i64::MAX as u128) as i64,
+            false,
+        );
+        let eye = player.transform().transform_point3(Vec3::ZERO);
+        dirty |= scene.update_stream(eye);
+        let hit = scene.hit(eye, forward);
+        if place != remove
+            && let Some(hit) = hit
+        {
+            dirty |= scene.edit(hit, place, eye);
+        }
+        let can_target = scene.hit(eye, forward).is_some();
+        if dirty {
+            r.terrain.replace_mesh(&r.device, &scene.mesh());
+        }
+        if !r.draw(
+            &layout,
+            &controls,
+            (eye, forward),
+            [can_target, scene.is_preview()],
+        )? {
+            renderer = None;
+        }
+    }
+    Ok(())
+}
+
+fn dimensions(window: &NativeWindow) -> Option<(u32, u32)> {
+    let (w, h) = (window.width(), window.height());
+    (w > 0 && h > 0).then_some((w as u32, h as u32))
+}
+
+struct Renderer {
+    // Drop surface first; the retained NativeWindow owns the raw handle.
+    surface: wgpu::Surface<'static>,
+    window: NativeWindow,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    terrain: Terrain,
+    depth: wgpu::TextureView,
+    hud: Hud,
+}
+
+impl Renderer {
+    fn new(window: NativeWindow, scene: &Arena) -> Result<Self> {
+        let (width, height) = dimensions(&window).context("empty Android window")?;
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(instance_desc);
+        // SAFETY: NativeWindow retains the handle and outlives the surface.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: None,
+                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(
+                    window.ptr().cast(),
+                )),
+            })?
+        };
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .context("no phone Vulkan surface adapter")?;
+        let mut config = surface
+            .get_default_config(&adapter, width, height)
+            .context("phone Vulkan surface has no compatible format")?;
+        config.present_mode = wgpu::PresentMode::Fifo;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                ..Default::default()
+            }))?;
+        surface.configure(&device, &config);
+        let mut terrain = Terrain::new(&device, &queue, config.format);
+        terrain.replace_mesh(&device, &scene.mesh());
+        let depth = depth(&device, width, height);
+        let hud = Hud::new(&device, config.format);
+        Ok(Self {
+            surface,
+            window,
+            device,
+            queue,
+            config,
+            terrain,
+            depth,
+            hud,
+        })
+    }
+
+    fn draw(
+        &mut self,
+        layout: &Layout,
+        controls: &Controls,
+        (eye, aim): (Vec3, Vec3),
+        [target, preview]: [bool; 2],
+    ) -> Result<bool> {
+        let (w, h) = (layout.size.x as u32, layout.size.y as u32);
+        if (w, h) != (self.config.width, self.config.height) {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.device, &self.config);
+            self.depth = depth(&self.device, w, h);
+        }
+        use wgpu::CurrentSurfaceTexture::*;
+        let frame = match self.surface.get_current_texture() {
+            Success(f) | Suboptimal(f) => f,
+            Timeout | Occluded => {
+                std::thread::sleep(Duration::from_millis(16));
+                return Ok(true);
+            }
+            Lost => return Ok(false),
+            Outdated => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(true);
+            }
+            Validation => anyhow::bail!("phone Vulkan surface validation failed"),
+        };
+        let p = Mat4::perspective_rh(62_f32.to_radians(), w as f32 / h as f32, 0.055, 96.);
+        let vp = reverse(p * Mat4::look_to_rh(eye, aim, Vec3::Y));
+        self.terrain.stage(&self.queue, vp, eye, ORIGIN);
+        let count = self
+            .hud
+            .upload(&self.queue, layout, controls, target, preview);
+
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let [r, g, b, a] = SKY.map(f64::from);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(color(
+                    &view,
+                    wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                ))],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            self.terrain.draw(&mut pass);
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(color(&view, wgpu::LoadOp::Load))],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.hud.pipeline);
+            pass.set_vertex_buffer(0, self.hud.buffer.slice(..));
+            pass.draw(0..count, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
+        Ok(true)
+    }
+}
+
+fn color(
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPassColorAttachment<'_> {
+    wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load,
+            store: wgpu::StoreOp::Store,
+        },
+    }
+}
+
+fn depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Android flat depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+struct Hud {
+    pipeline: wgpu::RenderPipeline,
+    buffer: wgpu::Buffer,
+}
+
+impl Hud {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Android touch HUD"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("flat_hud.wgsl").into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Android touch HUD"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x4],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Android touch HUD vertices"),
+            size: 64 * 1024,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self { pipeline, buffer }
+    }
+
+    fn upload(
+        &self,
+        queue: &wgpu::Queue,
+        layout: &Layout,
+        controls: &Controls,
+        target: bool,
+        preview: bool,
+    ) -> u32 {
+        const WHITE: [f32; 4] = [1., 1., 1., 0.93];
+        const PANEL: [f32; 4] = [0.015, 0.023, 0.04, 0.72];
+        let r = layout.radius;
+        let mut mesh = Overlay {
+            size: layout.size,
+            verts: Vec::with_capacity(2048),
+        };
+        for (i, center) in layout.sticks.into_iter().enumerate() {
+            mesh.circle(center, r, [0.01, 0.015, 0.027, 0.42]);
+            mesh.ring(center, r, r * 0.026, [1., 1., 1., 0.55]);
+            let axis = controls.axes[i];
+            let knob = center + Vec2::new(axis.x, -axis.y) * r * 0.68;
+            mesh.circle(knob, r * 0.32, [0.02, 0.06, 0.1, 0.71]);
+            mesh.ring(knob, r * 0.32, r * 0.023, WHITE);
+        }
+        let br = layout.button_radius();
+        for (action, at) in layout.buttons {
+            mesh.circle(at, br, PANEL);
+            mesh.ring(
+                at,
+                br,
+                br * 0.042,
+                if action == Action::Terrain && preview {
+                    [0.25, 1., 0.5, 1.]
+                } else {
+                    WHITE
+                },
+            );
+            let mut line = |x0, y0, x1, y1| {
+                mesh.line(
+                    at + Vec2::new(x0, y0) * br,
+                    at + Vec2::new(x1, y1) * br,
+                    br * 0.10,
+                    WHITE,
+                )
+            };
+            match action {
+                Action::Place | Action::Break => {
+                    line(-0.43, 0., 0.43, 0.);
+                    if action == Action::Place {
+                        line(0., -0.43, 0., 0.43);
+                    }
+                }
+                Action::Terrain => {
+                    line(-0.48, 0.29, -0.05, -0.38);
+                    line(-0.05, -0.38, 0.21, 0.02);
+                    line(0.13, -0.1, 0.26, -0.28);
+                    line(0.26, -0.28, 0.54, 0.29);
+                    line(-0.48, 0.29, 0.54, 0.29);
+                }
+                Action::Recenter => {
+                    line(-0.42, -0.03, 0., -0.43);
+                    line(0., -0.43, 0.42, -0.03);
+                    line(-0.28, -0.12, -0.28, 0.39);
+                    line(0.28, -0.12, 0.28, 0.39);
+                    line(-0.28, 0.39, 0.28, 0.39);
+                }
+            }
+        }
+        let center = layout.size * 0.5;
+        let col = if target { [0.30, 1., 0.57, 1.] } else { WHITE };
+        for direction in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            let from = center + direction * r * 0.035;
+            let to = center + direction * r * 0.09;
+            mesh.line(from, to, r * 0.020, PANEL);
+            mesh.line(from, to, r * 0.010, col);
+        }
+        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));
+        mesh.verts.len() as u32
+    }
+}
+
+struct Overlay {
+    size: Vec2,
+    verts: Vec<[f32; 6]>,
+}
+
+impl Overlay {
+    fn triangle(&mut self, p: [Vec2; 3], [r, g, b, a]: [f32; 4]) {
+        self.verts.extend(p.map(|p| {
+            [
+                p.x / self.size.x * 2. - 1.,
+                1. - p.y / self.size.y * 2.,
+                r,
+                g,
+                b,
+                a,
+            ]
+        }));
+    }
+    fn circle(&mut self, at: Vec2, r: f32, color: [f32; 4]) {
+        for i in 0..24 {
+            self.triangle([at, at + unit(i) * r, at + unit(i + 1) * r], color);
+        }
+    }
+    fn ring(&mut self, at: Vec2, r: f32, width: f32, color: [f32; 4]) {
+        for i in 0..24 {
+            let u = unit(i);
+            let v = unit(i + 1);
+            let [a, b, c, d] = [
+                at + u * r,
+                at + v * r,
+                at + v * (r - width),
+                at + u * (r - width),
+            ];
+            self.triangle([a, b, c], color);
+            self.triangle([a, c, d], color);
+        }
+    }
+    fn line(&mut self, a: Vec2, b: Vec2, width: f32, color: [f32; 4]) {
+        let normal = (b - a).normalize().perp() * width * 0.5;
+        self.triangle([a - normal, b - normal, b + normal], color);
+        self.triangle([a - normal, b + normal, a + normal], color);
+    }
+}
+
+fn unit(i: i32) -> Vec2 {
+    Vec2::from_angle(i as f32 * std::f32::consts::TAU / 24.)
+}

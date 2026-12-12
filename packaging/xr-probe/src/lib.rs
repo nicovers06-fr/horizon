@@ -1,6 +1,8 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
+mod android_flat;
+#[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
 mod android_preview;
 #[cfg(feature = "horizon-mesh-probe")]
 mod bundled_sample;
@@ -8,6 +10,8 @@ mod bundled_sample;
 mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
+#[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
+mod flat_controls;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 mod math;
@@ -889,6 +893,21 @@ fn android_main(app: android_activity::AndroidApp) {
                     .map(|dir| dir.join("horizon-xr-preview"))
             }
         });
+    #[cfg(feature = "horizon-mesh-probe")]
+    match android_flat::is_headset(&app) {
+        Ok(false) => {
+            if let Err(error) = android_flat::run(&app, save, preview) {
+                log::error!("Horizon Android 3D: {error:#}");
+                android_flat::finish(&app);
+            }
+            return;
+        }
+        Ok(true) => {}
+        Err(error) => {
+            // Preserve the headset path when the platform check itself fails.
+            log::warn!("Horizon form-factor detection unavailable: {error:#}");
+        }
+    }
     let result = run(
         &platform,
         || {

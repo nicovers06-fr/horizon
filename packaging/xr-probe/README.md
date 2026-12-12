@@ -416,3 +416,26 @@ Update in place to version code 16 and press **B** in the arena. Observe
 that the bark grain follows the horizontal beams and the vertical posts,
 and that the exposed ends still show rings. This change does not add
 arbitrary resource-pack support or modify saves or imported worlds.
+
+### 0.13.0: Android phone play in the same APK
+
+The mesh APK no longer requires a head-tracking feature for installation.
+A device reporting Android VR head tracking or VR headset UI mode keeps
+the OpenXR entry point, with no phone controls over it. Other Android
+devices use a monoscopic Vulkan NativeActivity surface. The phone needs
+Android 10+, ARM64 and Vulkan 1.1. This is the same playable preview,
+not the full desktop game.
+
+| Action | VR | Android phone (landscape) |
+| --- | --- | --- |
+| Walk / strafe | Left thumbstick | Left on-screen stick |
+| Turn / aim | Right thumbstick snap + head and controller tracking | Right on-screen stick and middle reticle |
+| Place / break | Left / right trigger | Plus / minus |
+| Arena ↔ read-only sample | B | Mountain button |
+| Recenter | OpenXR recenter | House button |
+
+On the phone, hold the left stick, aim with the right, lift only the
+right thumb and tap minus or plus with it while still moving. Each press
+does one edit, using the same reach, collision and read-only rules as VR.
+Home/resume and input cancellation clear both on-screen sticks. Install
+in place with version code 17; the app package and arena save are unchanged.

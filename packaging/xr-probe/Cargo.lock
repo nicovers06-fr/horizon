@@ -671,6 +671,7 @@ dependencies = [
  "naga",
  "openxr",
  "pollster",
+ "raw-window-handle",
  "rustix",
  "wgpu",
  "zip",
