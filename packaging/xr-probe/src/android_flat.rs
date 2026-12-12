@@ -129,6 +129,8 @@ pub(crate) fn run(
     }
     let mut player = Player::default();
     let mut controls = Controls::default();
+    let mut paused = false;
+    let mut pause_changed = false;
     let mut inventory_fault_reported = false;
     let mut aimed_bench = false;
     let mut inv_pointer = None;
@@ -207,7 +209,17 @@ pub(crate) fn run(
                     MotionAction::Down | MotionAction::PointerDown => {
                         let p = event.pointer_at_index(event.pointer_index());
                         let point = Vec2::new(p.x(), p.y());
-                        if inventory.open {
+                        if (paused || !inventory.open)
+                            && layout.pause_hit(point, paused)
+                            && !pause_changed
+                        {
+                            paused = !paused;
+                            pause_changed = true;
+                            controls.clear();
+                            player.pause();
+                        } else if paused || pause_changed {
+                            // Do not feed touch events behind the modal or into queued world actions.
+                        } else if inventory.open {
                             if inv_pointer.is_none() {
                                 let (origin, scale) = layout.panel();
                                 let uv = (point - origin) / scale;
@@ -297,7 +309,8 @@ pub(crate) fn run(
         let now = Instant::now();
         let delta = now.duration_since(last).as_secs_f32().min(0.04);
         last = now;
-        let [place, remove, toggle, home] = if inventory.open {
+        let pause_changed = std::mem::take(&mut pause_changed);
+        let [place, remove, toggle, home] = if inventory.open || paused || pause_changed {
             [false; 4]
         } else {
             controls.take_actions()
@@ -319,12 +332,14 @@ pub(crate) fn run(
         if reset {
             player.align(Vec3::ZERO, Vec3::NEG_Z);
         }
-        player.tick_touch(
-            &scene,
-            heading,
-            controls.axes[0],
-            now.duration_since(start).as_nanos().min(i64::MAX as u128) as i64,
-        );
+        if !paused && !pause_changed {
+            player.tick_touch(
+                &scene,
+                heading,
+                controls.axes[0],
+                now.duration_since(start).as_nanos().min(i64::MAX as u128) as i64,
+            );
+        }
         let eye = player.transform().transform_point3(Vec3::ZERO);
         dirty |= scene.update_stream(eye);
         let block = inventory.block();
@@ -332,7 +347,9 @@ pub(crate) fn run(
             scene.select_build_block(block);
         }
         let old_save_fault = scene.demo_save_fault();
-        let hit = (!inventory.open).then(|| scene.hit(eye, forward)).flatten();
+        let hit = (!inventory.open && !paused)
+            .then(|| scene.hit(eye, forward))
+            .flatten();
         if place != remove
             && (!place || block.is_some())
             && let Some(hit) = hit
@@ -342,7 +359,9 @@ pub(crate) fn run(
         if scene.demo_save_fault() && (switched || !old_save_fault) {
             crate::android_preview::demo_save_fault(app);
         }
-        let target_hit = (!inventory.open).then(|| scene.hit(eye, forward)).flatten();
+        let target_hit = (!inventory.open && !paused)
+            .then(|| scene.hit(eye, forward))
+            .flatten();
         aimed_bench = target_hit
             .as_ref()
             .is_some_and(|hit| scene.is_workbench(hit));
@@ -370,7 +389,7 @@ pub(crate) fn run(
             (eye, forward),
             (target, log_axis, aimed_bench),
             scene.is_preview(),
-            (&inventory, cursor),
+            (&inventory, cursor, paused),
         )? {
             renderer = None;
         }
@@ -447,7 +466,7 @@ impl Renderer {
         (eye, aim): (Vec3, Vec3),
         (target, log_axis, aimed_bench): (Option<Cube>, Option<usize>, bool),
         preview: bool,
-        inventory: (&Inventory, Option<Vec2>),
+        inventory: (&Inventory, Option<Vec2>, bool),
     ) -> Result<bool> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
         if (w, h) != (self.config.width, self.config.height) {
@@ -612,7 +631,7 @@ impl Hud {
         controls: &Controls,
         (target, log_axis, aimed_bench): (bool, Option<usize>, bool),
         preview: bool,
-        (inventory, cursor): (&Inventory, Option<Vec2>),
+        (inventory, cursor, paused): (&Inventory, Option<Vec2>, bool),
     ) -> u32 {
         const WHITE: [f32; 4] = [1., 1., 1., 0.93];
         const PANEL: [f32; 4] = [0.015, 0.023, 0.04, 0.72];
@@ -621,6 +640,15 @@ impl Hud {
             size: layout.size,
             verts: Vec::with_capacity(2400),
         };
+        if paused {
+            mesh.rect(Vec2::ZERO, layout.size, [0.02, 0.02, 0.02, 0.55]);
+            let (origin, scale) = layout.panel();
+            crate::pause_panel::paint("TOUCHER POUR REPRENDRE", &mut |at, size, color| {
+                mesh.rect(origin + at * scale, size * scale, color)
+            });
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));
+            return mesh.verts.len() as u32;
+        }
         if inventory.open {
             mesh.rect(Vec2::ZERO, layout.size, [0.02, 0.02, 0.02, 0.55]);
             let (origin, scale) = layout.panel();
@@ -696,6 +724,16 @@ impl Hud {
                     let at = origin + Vec2::X * (i as f32 * side);
                     mesh.rect(at + p * (side / 18.), size * (side / 18.), color);
                 },
+            );
+        }
+        let pause = layout.pause_icon();
+        mesh.circle(pause, br, PANEL);
+        mesh.ring(pause, br, br * 0.042, WHITE);
+        for x in [-0.29, 0.12] {
+            mesh.rect(
+                pause + Vec2::new(x, -0.36) * br,
+                Vec2::new(0.17, 0.72) * br,
+                WHITE,
             );
         }
         let menu = layout.inventory_icon();

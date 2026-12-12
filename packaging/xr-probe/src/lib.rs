@@ -36,6 +36,8 @@ mod inventory_save;
 mod inventory_text;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
+mod pause_panel;
+#[cfg(feature = "horizon-mesh-probe")]
 mod preview_generation;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_models;
@@ -60,6 +62,7 @@ mod startup_trace;
 mod terrain;
 #[cfg(feature = "horizon-mesh-probe")]
 mod vr_inventory_render;
+
 mod vulkan;
 #[cfg(feature = "horizon-world-probe")]
 mod world;
@@ -302,6 +305,8 @@ fn run_traced(
     #[cfg(feature = "horizon-mesh-probe")]
     let mut block_edit_ready = true;
     #[cfg(feature = "horizon-mesh-probe")]
+    let (mut pause_edge, mut pause_anchor) = (inventory::Edge::default(), None);
+    #[cfg(feature = "horizon-mesh-probe")]
     let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
         Err(error) => {
@@ -357,6 +362,7 @@ fn run_traced(
                         #[cfg(feature = "horizon-mesh-probe")]
                         {
                             inventory_edge.update(None);
+                            pause_edge.update(None);
                             pointer_edge.update(None);
                             cycle_edge.update(None);
                             block_edit_ready = false;
@@ -437,6 +443,7 @@ fn run_traced(
             #[cfg(feature = "horizon-mesh-probe")]
             {
                 inventory_edge.update(None);
+                pause_edge.update(None);
                 pointer_edge.update(None);
                 cycle_edge.update(None);
                 block_edit_ready = false;
@@ -463,6 +470,7 @@ fn run_traced(
                 #[cfg(feature = "horizon-mesh-probe")]
                 {
                     inventory_edge.update(None);
+                    pause_edge.update(None);
                     pointer_edge.update(None);
                     cycle_edge.update(None);
                     block_edit_ready = false;
@@ -510,7 +518,25 @@ fn run_traced(
             #[cfg(feature = "horizon-mesh-probe")]
             let mut wrist_panel = None;
             #[cfg(feature = "horizon-mesh-probe")]
-            let menu_changed = inventory_edge.update(if focused {
+            let pause_changed =
+                pause_edge.update(if focused { hands[0].pause_button } else { None });
+            #[cfg(feature = "horizon-mesh-probe")]
+            if pause_changed {
+                if pause_anchor.take().is_none() {
+                    let tracking = player.transform();
+                    let left = tracking * math::pose(eyes_now[0].pose);
+                    let right = tracking * math::pose(eyes_now[1].pose);
+                    let head = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
+                    pause_anchor = Some(inventory::Wrist::in_front(head, -left.z_axis.truncate()));
+                }
+                pointer_edge.update(None);
+                block_edit_ready = false;
+                player.pause();
+            }
+            #[cfg(feature = "horizon-mesh-probe")]
+            let paused = pause_anchor.is_some();
+            #[cfg(feature = "horizon-mesh-probe")]
+            let menu_changed = inventory_edge.update(if focused && !paused && !pause_changed {
                 hands[0].inventory_button
             } else {
                 None
@@ -533,7 +559,7 @@ fn run_traced(
                 player.pause();
             }
             #[cfg(feature = "horizon-mesh-probe")]
-            if cycle_edge.update(if focused {
+            if cycle_edge.update(if focused && !paused && !pause_changed {
                 hands[1].palette_button
             } else {
                 None
@@ -560,7 +586,7 @@ fn run_traced(
                 let recenter = {
                     let switched = sample.as_mut().is_some_and(|sample| {
                         sample.update(
-                            if inventory.open {
+                            if inventory.open || paused || pause_changed {
                                 None
                             } else {
                                 hands[1].preview_button
@@ -577,11 +603,20 @@ fn run_traced(
                 };
                 let axes = [hands[0].axis, hands[1].axis];
                 #[cfg(feature = "horizon-mesh-probe")]
-                let axes = if inventory.open {
+                let axes = if inventory.open || paused || pause_changed {
                     [glam::Vec2::ZERO; 2]
                 } else {
                     axes
                 };
+                // Keep rendering fresh headset poses while the game stops moving,
+                // including a half-step height interpolation already underway.
+                #[cfg(feature = "horizon-mesh-probe")]
+                if paused && !recenter {
+                    player.pause();
+                } else {
+                    player.tick(&arena, midpoint, forward, axes, time.as_nanos(), recenter);
+                }
+                #[cfg(not(feature = "horizon-mesh-probe"))]
                 player.tick(&arena, midpoint, forward, axes, time.as_nanos(), recenter);
                 let tracking = player.transform();
                 let world_head = tracking.transform_point3(midpoint);
@@ -602,7 +637,12 @@ fn run_traced(
                 #[cfg(feature = "horizon-mesh-probe")]
                 let can_edit = {
                     let mut can_edit = can_edit;
-                    if inventory.open {
+                    if let Some(anchor) = pause_anchor {
+                        wrist_panel = Some(inventory::VrPanel::pause(anchor));
+                        can_edit = false;
+                    } else if pause_changed {
+                        can_edit = false;
+                    } else if inventory.open {
                         let wrist = hands[0].pose.and_then(|grip| {
                             inventory::Wrist::from_grip(tracking * math::pose(grip), world_head)
                         });
@@ -613,6 +653,7 @@ fn run_traced(
                         );
                         if let Some(wrist) = wrist {
                             let mut panel = inventory::VrPanel {
+                                paused: false,
                                 wrist,
                                 hover: None,
                                 cursor: None,
@@ -680,7 +721,11 @@ fn run_traced(
                     highlight
                 };
                 #[cfg(feature = "horizon-mesh-probe")]
-                let highlight = if inventory.open { None } else { highlight };
+                let highlight = if inventory.open || paused || pause_changed {
+                    None
+                } else {
+                    highlight
+                };
                 (tracking, highlight)
             };
             #[cfg(feature = "horizon-mesh-probe")]
@@ -957,6 +1002,8 @@ struct Hand {
     palette_button: Option<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     inventory_button: Option<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    pause_button: Option<bool>,
     #[cfg(feature = "horizon-world-probe")]
     axis: glam::Vec2,
     #[cfg(feature = "horizon-world-probe")]
@@ -973,6 +1020,8 @@ struct Controls {
     palette_button: xr::Action<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     inventory_button: xr::Action<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    pause_button: xr::Action<bool>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
     #[cfg(feature = "horizon-world-probe")]
@@ -1006,6 +1055,9 @@ impl Controls {
         #[cfg(feature = "horizon-mesh-probe")]
         let inventory_button =
             set.create_action::<bool>("inventory", "Open wrist inventory", &users[..1])?;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let pause_button =
+            set.create_action::<bool>("pause_game", "Pause or resume", &users[..1])?;
         #[cfg(feature = "horizon-world-probe")]
         let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
         #[cfg(feature = "horizon-world-probe")]
@@ -1073,6 +1125,16 @@ impl Controls {
                     bindings.push(xr::Binding::new(&palette_button, a));
                     let x = instance.string_to_path("/user/hand/left/input/x/click")?;
                     bindings.push(xr::Binding::new(&inventory_button, x));
+                    let y = instance.string_to_path("/user/hand/left/input/y/click")?;
+                    bindings.push(xr::Binding::new(&pause_button, y));
+                    // Runtimes that don't expose Y can still use the existing bindings.
+                    match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
+                        Ok(()) => continue,
+                        Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                            bindings.pop();
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
                     match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
                         Ok(()) => continue,
                         Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
@@ -1126,6 +1188,8 @@ impl Controls {
             palette_button,
             #[cfg(feature = "horizon-mesh-probe")]
             inventory_button,
+            #[cfg(feature = "horizon-mesh-probe")]
+            pause_button,
             users,
             spaces,
             #[cfg(feature = "horizon-world-probe")]
@@ -1196,6 +1260,8 @@ impl Controls {
             hands[1].palette_button = state.is_active.then_some(state.current_state);
             let state = self.inventory_button.state(session, self.users[0])?;
             hands[0].inventory_button = state.is_active.then_some(state.current_state);
+            let state = self.pause_button.state(session, self.users[0])?;
+            hands[0].pause_button = state.is_active.then_some(state.current_state);
         }
         Ok(hands)
     }

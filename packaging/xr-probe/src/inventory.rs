@@ -952,6 +952,15 @@ impl Wrist {
         })
     }
 
+    pub(crate) fn in_front(head: Vec3, forward: Vec3) -> Self {
+        let forward = forward.with_y(0.).try_normalize().unwrap_or(Vec3::NEG_Z);
+        Self {
+            center: head + forward * 0.72,
+            right: forward.cross(Vec3::Y).normalize(),
+            down: Vec3::NEG_Y,
+        }
+    }
+
     pub(crate) fn point(self, uv: Vec2) -> Vec3 {
         let p = (uv - PANEL_ORIGIN - SIZE * 0.5) * Self::METRES;
         self.center + self.right * p.x + self.down * p.y
@@ -978,6 +987,7 @@ impl Wrist {
 }
 
 pub(crate) struct VrPanel {
+    pub(crate) paused: bool,
     pub(crate) wrist: Wrist,
     pub(crate) hover: Option<usize>,
     pub(crate) cursor: Option<Vec2>,
@@ -989,6 +999,16 @@ fn wrist_bar_slot(slot: usize) -> Vec2 {
 }
 
 impl VrPanel {
+    pub(crate) fn pause(wrist: Wrist) -> Self {
+        Self {
+            paused: true,
+            wrist,
+            hover: None,
+            cursor: None,
+            ray: None,
+        }
+    }
+
     /// The closed inventory presents a compact, directly selectable hotbar.
     /// Return whether the ray landed on its backing plate, including gutters,
     /// so a missed slot cannot break the world behind the interface.
@@ -1010,6 +1030,7 @@ impl VrPanel {
             inventory.press(slot);
         }
         let panel = Self {
+            paused: false,
             wrist,
             hover,
             cursor: None,

@@ -75,7 +75,9 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec4f };
             let corners = [at, at + Vec2::X * size.x, at + size, at + Vec2::Y * size.y];
             quad(corners.map(|p| panel.wrist.point(p)), color);
         };
-        if inventory.open {
+        if panel.paused {
+            crate::pause_panel::paint("Y POUR REPRENDRE", &mut paint);
+        } else if inventory.open {
             inventory.panel(panel.hover, panel.cursor, &mut paint);
         } else {
             inventory.wrist_hotbar(panel.hover, &mut paint);

@@ -700,3 +700,12 @@ half of an existing slab: the top of a lower slab or the underside of an
 upper slab. Place to fill that cell. Aiming at the side still places a slab
 beside it. Oak and stone cannot merge with each other. The full-height slab
 keeps its material on reload in both editable worlds.
+
+### 0.27.0: Pause the standalone world
+
+Press left **Y** with a Touch or PICO controller profile, or tap the pause
+icon at the top right on an Android phone. While paused, you cannot walk,
+edit blocks or switch worlds; headset tracking remains active. Press **Y**
+again in VR, or touch the pause card on the phone to resume. The game keeps
+its current position and inventory. Steam Frame uses runtime remapping
+for the Touch binding until its native controls are added.

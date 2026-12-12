@@ -46,6 +46,21 @@ impl Layout {
         Vec2::new(self.size.x * 0.5, self.size.min_element() * 0.13)
     }
 
+    pub(crate) fn pause_icon(&self) -> Vec2 {
+        let unit = self.size.min_element();
+        Vec2::new(self.size.x - unit * 0.085, unit * 0.13)
+    }
+
+    pub(crate) fn pause_hit(&self, point: Vec2, paused: bool) -> bool {
+        if paused {
+            let (origin, scale) = self.panel();
+            let delta = ((point - origin) / scale - crate::pause_panel::CENTER).abs();
+            delta.cmple(crate::pause_panel::SIZE * 0.5).all()
+        } else {
+            point.distance(self.pause_icon()) <= self.button_radius() * 1.05
+        }
+    }
+
     pub(crate) fn hotbar(&self) -> (Vec2, f32) {
         let unit = self.size.min_element();
         let left = unit * 0.035;
@@ -153,6 +168,22 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_hit_target_is_separate_and_resume_card_captures_its_center() {
+        let layout = Layout::new(1920, 1080, 320);
+        assert!(layout.pause_hit(layout.pause_icon(), false));
+        assert!(!layout.pause_hit(layout.pause_icon(), true));
+        assert!(layout.pause_hit(layout.size * 0.5, true));
+        assert!(!layout.pause_hit(layout.size * 0.5, false));
+        assert!(!layout.pause_hit(layout.inventory_icon(), false));
+        assert!(
+            layout
+                .buttons
+                .iter()
+                .all(|(_, p)| p.distance(layout.pause_icon()) > layout.button_radius() * 2.2)
+        );
+    }
 
     #[test]
     fn tap_is_invisible_and_drag_appears_at_the_initial_contact() {
