@@ -281,7 +281,7 @@ impl Creative {
     pub const WIDTH: f32 = layout::WIDTH;
     pub const HEIGHT: f32 = layout::HEIGHT;
     /// How far a tab row reaches outside the window, above or below it.
-    pub const TAB_ROW_DEPTH: f32 = 28.0;
+    pub const TAB_ROW_DEPTH: f32 = layout::TAB_ROW_DEPTH;
     pub const TRASH_POSITION: (f32, f32) = (173.0, 112.0);
 
     /// Visible player slots in the creative inventory tab (game slot ids).
@@ -291,22 +291,7 @@ impl Creative {
 
     /// CreativeModeInventoryScreen.selectTab positions its InventoryMenu wrappers.
     pub fn inventory_slot_position(slot: usize) -> Option<(f32, f32)> {
-        match slot {
-            0..9 => Some((9.0 + slot as f32 * 18.0, 112.0)),
-            9..36 => Some((
-                9.0 + ((slot - 9) % 9) as f32 * 18.0,
-                54.0 + ((slot - 9) / 9) as f32 * 18.0,
-            )),
-            500..504 => {
-                let position = slot - 500;
-                Some((
-                    54.0 + (position / 2) as f32 * 54.0,
-                    6.0 + (position % 2) as f32 * 27.0,
-                ))
-            }
-            504 => Some((35.0, 20.0)),
-            _ => None,
-        }
+        layout::inventory_slot_position(slot)
     }
     /// Game slot id of an item tab's first display slot (ItemPickerMenu's
     /// `CustomCreativeSlot`s, 9 by 5); its hotbar row keeps ids 0..9.
@@ -1049,17 +1034,7 @@ impl Creative {
     }
     /// Tab button position relative to the screen origin (CreativeModeInventoryScreen.getTabX/Y).
     pub fn tab_position(tab: &Tab) -> (f32, f32) {
-        let mut x = tab.column as f32 * 27.0;
-        if tab.column >= 5 {
-            // Right-aligned tabs (search, operator, inventory).
-            x = Self::WIDTH - 27.0 * (7 - tab.column) as f32 + 1.0;
-        }
-        let y = if tab.top {
-            -Self::TAB_ROW_DEPTH
-        } else {
-            Self::HEIGHT - 4.0
-        };
-        (x, y)
+        layout::tab_position(tab.column, tab.top)
     }
     /// `CreativeModeInventoryScreen.checkTabHovering`: the tab whose icon
     /// rectangle, 3 pixels in from its 26x32 slot (`isHovering(x + 3, y + 3,

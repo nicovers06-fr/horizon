@@ -213,7 +213,8 @@ pub(crate) fn run(
                             let (origin, scale) = layout.panel();
                             let uv = (Vec2::new(p.x(), p.y()) - origin) / scale;
                             if let Some(slot) = inventory.at(uv)
-                                && slot < 9
+                                && inventory.drag_source(first)
+                                && inventory.drop_slot(slot)
                                 && slot != first
                             {
                                 inventory.press(slot);
@@ -548,7 +549,7 @@ impl Hud {
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Android touch HUD vertices"),
-            size: 128 * 1024,
+            size: 256 * 1024,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -574,7 +575,8 @@ impl Hud {
         if inventory.open {
             mesh.rect(Vec2::ZERO, layout.size, [0.02, 0.02, 0.02, 0.55]);
             let (origin, scale) = layout.panel();
-            let cursor = cursor.filter(|&uv| inside(uv, Vec2::ZERO, crate::inventory::SIZE));
+            let cursor = cursor
+                .filter(|&uv| inside(uv, crate::inventory::PANEL_ORIGIN, crate::inventory::SIZE));
             inventory.panel(
                 cursor.and_then(|uv| inventory.at(uv)),
                 cursor,

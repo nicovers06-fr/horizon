@@ -6,9 +6,35 @@ use crate::build_palette::Block;
 
 #[path = "../../../crates/horizon-client/src/creative_layout.rs"]
 mod layout;
-pub(crate) const SIZE: Vec2 = Vec2::new(layout::WIDTH, layout::HEIGHT);
+const BODY: Vec2 = Vec2::new(layout::WIDTH, layout::HEIGHT);
+pub(crate) const PANEL_ORIGIN: Vec2 = Vec2::new(0., -layout::TAB_ROW_DEPTH);
+pub(crate) const SIZE: Vec2 = Vec2::new(layout::WIDTH, layout::HEIGHT + 2. * layout::TAB_ROW_DEPTH);
 pub(crate) const CLOSE: usize = 999;
 pub(crate) const ICON: usize = 1000;
+const TAB_BLOCKS: usize = 1001;
+const TAB_SEARCH: usize = 1002;
+const TAB_PLAYER: usize = 1003;
+const QUERY_FIELD: usize = 1004;
+const TRASH: usize = 1005;
+const ERASE: usize = 1026;
+const KEY_DONE: usize = 1027;
+const KEY_FIRST: usize = 1100;
+const KEYS: &[u8; 26] = b"qwertyuiopasdfghjklzxcvbnm";
+const QUERY_MAX: usize = 16;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Blocks,
+    Search,
+    Player,
+}
+const TABS: [(Tab, usize, u32, bool, &str); 3] = [
+    (Tab::Blocks, TAB_BLOCKS, 0, true, "BLOCS"),
+    (Tab::Search, TAB_SEARCH, 6, true, "RECH"),
+    (Tab::Player, TAB_PLAYER, 6, false, "SAC"),
+];
+const FIELD: Vec2 = Vec2::new(82., 6.);
+const FIELD_SIZE: Vec2 = Vec2::new(80., 9.);
 const SIDE: f32 = 18.;
 const CATALOG: [Block; 3] = [Block::Stone, Block::Dirt, Block::Grass];
 
@@ -30,6 +56,10 @@ pub(crate) struct Inventory {
     pub(crate) hotbar: [Option<Block>; 9],
     pub(crate) active: usize,
     held: Option<Block>,
+    storage: [Option<Block>; 27],
+    tab: Tab,
+    query: String,
+    keyboard: bool,
     // The slot vacated by a hotbar click, available to return its item on close.
     source: Option<usize>,
 }
@@ -50,6 +80,10 @@ impl Default for Inventory {
             ],
             active: 0,
             held: None,
+            storage: [None; 27],
+            tab: Tab::default(),
+            query: String::new(),
+            keyboard: false,
             source: None,
         }
     }
@@ -69,38 +103,126 @@ impl Inventory {
 
     pub(crate) fn toggle(&mut self) {
         if self.open {
-            if let Some(slot) = self.source.take()
-                && self.hotbar[slot].is_none()
-            {
-                self.hotbar[slot] = self.held;
-            }
-            self.held = None;
+            self.return_held();
+            self.keyboard = false;
         }
         self.open = !self.open;
+    }
+
+    fn item_mut(&mut self, slot: usize) -> &mut Option<Block> {
+        if slot < 9 {
+            &mut self.hotbar[slot]
+        } else {
+            &mut self.storage[slot - 9]
+        }
+    }
+
+    fn return_held(&mut self) {
+        if let Some(slot) = self.source.take()
+            && self.item_mut(slot).is_none()
+        {
+            *self.item_mut(slot) = self.held;
+        }
+        self.held = None;
+    }
+
+    fn catalogue(&self, index: usize) -> Option<Block> {
+        if self.tab != Tab::Search || self.query.is_empty() {
+            return CATALOG.get(index).copied();
+        }
+        CATALOG
+            .into_iter()
+            .filter(|block| {
+                let [english, french, id] = match block {
+                    Block::Stone => ["stone", "pierre", "minecraft:stone"],
+                    Block::Dirt => ["dirt", "terre", "minecraft:dirt"],
+                    Block::Grass => ["grass block", "bloc herbe", "minecraft:grass_block"],
+                };
+                [english, french, id]
+                    .iter()
+                    .any(|term| term.contains(&self.query))
+            })
+            .nth(index)
+    }
+
+    pub(crate) fn drop_slot(&self, slot: usize) -> bool {
+        slot < 9 || (self.tab == Tab::Player && slot < 36)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn drag_source(&self, slot: usize) -> bool {
+        self.drop_slot(slot) || (layout::DISPLAY..layout::DISPLAY + 45).contains(&slot)
     }
 
     pub(crate) fn press(&mut self, slot: usize) {
         if slot == ICON || (slot == CLOSE && self.open) {
             self.toggle();
-        } else if slot < 9 {
-            if !self.open {
+            return;
+        }
+        if !self.open {
+            if slot < 9 {
                 self.active = slot;
-            } else if self.held.is_some() {
-                std::mem::swap(&mut self.held, &mut self.hotbar[slot]);
-            } else {
-                self.held = self.hotbar[slot].take();
-                self.source = self.held.map(|_| slot);
             }
-        } else if self.open
-            && let Some(&block) = CATALOG.get(slot - layout::DISPLAY)
-        {
-            // Creative-grid items are copied to the cursor, never removed.
-            if let Some(origin) = self.source.take()
-                && self.hotbar[origin].is_none()
-            {
-                self.hotbar[origin] = self.held;
+            return;
+        }
+        if let Some(&(tab, ..)) = TABS.iter().find(|(_, id, ..)| *id == slot) {
+            if self.tab != tab {
+                self.keyboard = false;
+                self.tab = tab;
+                if tab == Tab::Search {
+                    self.query.clear();
+                }
             }
-            self.held = Some(block);
+            return;
+        }
+        match slot {
+            QUERY_FIELD if self.tab == Tab::Search => self.keyboard = true,
+            KEY_DONE if self.keyboard => self.keyboard = false,
+            ERASE if self.keyboard => {
+                self.query.pop();
+            }
+            KEY_FIRST.. if self.keyboard => {
+                if self.query.len() < QUERY_MAX
+                    && let Some(&key) = KEYS.get(slot - KEY_FIRST)
+                {
+                    self.query.push(char::from(key));
+                }
+            }
+            TRASH if self.tab == Tab::Player => {
+                self.held = None;
+                self.source = None;
+            }
+            0..36 if self.drop_slot(slot) => {
+                let current = *self.item_mut(slot);
+                if let Some(held) = self.held {
+                    // In creative mode the item picked from the catalogue was
+                    // copied, not removed. Reserve a place for any real item
+                    // it displaces so closing the picker never trashes it.
+                    let origin = if current.is_some() {
+                        self.source
+                            .filter(|&o| o != slot && self.item_mut(o).is_none())
+                            .or_else(|| (0..36).find(|&o| o != slot && self.item_mut(o).is_none()))
+                    } else {
+                        None
+                    };
+                    if current.is_some() && origin.is_none() {
+                        return;
+                    }
+                    *self.item_mut(slot) = Some(held);
+                    self.held = current;
+                    self.source = origin;
+                } else {
+                    self.held = self.item_mut(slot).take();
+                    self.source = current.map(|_| slot);
+                }
+            }
+            layout::DISPLAY.. if self.tab != Tab::Player => {
+                if let Some(block) = self.catalogue(slot - layout::DISPLAY) {
+                    self.return_held();
+                    self.held = Some(block);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -108,11 +230,32 @@ impl Inventory {
         if !self.open {
             return None;
         }
-        if inside(uv, Vec2::new(173., 1.), Vec2::splat(18.)) {
+        if inside(uv, Vec2::new(173., 4.), Vec2::new(18., 15.)) {
             return Some(CLOSE);
         }
+        for &(_, slot, col, top, _) in &TABS {
+            if inside(uv, tab_at(col, top), Vec2::new(26., 28.)) {
+                return Some(slot);
+            }
+        }
+        if self.tab == Tab::Search && inside(uv, FIELD, FIELD_SIZE) {
+            return Some(QUERY_FIELD);
+        }
+        if self.tab == Tab::Player && inside(uv, Vec2::new(172., 111.), Vec2::splat(SIDE)) {
+            return Some(TRASH);
+        }
+        if self.keyboard && (53. ..108.).contains(&uv.y) {
+            return keys()
+                .find(|&(_, at, size, _)| inside(uv, at, size))
+                .map(|(slot, ..)| slot);
+        }
+        let visible = if self.tab == Tab::Player {
+            9..36
+        } else {
+            layout::DISPLAY..layout::DISPLAY + 45
+        };
         (0..9)
-            .chain(layout::DISPLAY..layout::DISPLAY + 45)
+            .chain(visible)
             .find(|&slot| inside(uv, slot_min(slot), Vec2::splat(SIDE)))
     }
 
@@ -125,33 +268,72 @@ impl Inventory {
         if !self.open {
             return;
         }
-        emit(Vec2::ZERO, SIZE, [0.26, 0.26, 0.27, 1.]);
+        let text = crate::inventory_text::draw;
+        for &(tab, id, col, top, label) in &TABS {
+            let at = tab_at(col, top);
+            let tint = if tab == self.tab {
+                [0.82, 0.82, 0.82, 1.]
+            } else if hover == Some(id) {
+                [0.72, 0.72, 0.72, 1.]
+            } else {
+                [0.57, 0.57, 0.57, 1.]
+            };
+            emit(at, Vec2::new(26., 28.), [0.31, 0.31, 0.31, 1.]);
+            emit(at + Vec2::new(1., 1.), Vec2::new(24., 26.), tint);
+            text(
+                label,
+                at + Vec2::new(3., 12.),
+                1.,
+                [0.12, 0.12, 0.13, 1.],
+                emit,
+            );
+        }
+        emit(Vec2::ZERO, BODY, [0.26, 0.26, 0.27, 1.]);
         emit(
             Vec2::splat(2.),
-            SIZE - Vec2::splat(4.),
+            BODY - Vec2::splat(4.),
             [0.80, 0.80, 0.80, 1.],
         );
-        emit(
-            Vec2::new(9., 7.),
-            Vec2::new(26., 9.),
-            [0.56, 0.56, 0.56, 1.],
-        );
-        item(Vec2::new(16., 5.), 12., Block::Grass, emit);
-        emit(
-            Vec2::new(175., 18.),
-            Vec2::new(14., 112.),
-            [0.41, 0.41, 0.41, 1.],
-        );
-        emit(
-            Vec2::new(176., 19.),
-            Vec2::new(12., 14.),
-            [0.59, 0.59, 0.59, 1.],
-        );
-        for slot in (layout::DISPLAY..layout::DISPLAY + 45).chain(0..9) {
-            let block = if slot < 9 {
-                self.hotbar[slot]
-            } else {
-                CATALOG.get(slot - layout::DISPLAY).copied()
+        let ink = [0.19, 0.19, 0.20, 1.];
+        match self.tab {
+            Tab::Blocks => text("BLOCS", Vec2::new(9., 7.), 1., ink, emit),
+            Tab::Search => {
+                text("RECHERCHE", Vec2::new(9., 7.), 1., ink, emit);
+                emit(FIELD, FIELD_SIZE, [0.28, 0.28, 0.29, 1.]);
+                let value = if self.query.is_empty() {
+                    "_"
+                } else {
+                    &self.query
+                };
+                text(value, FIELD + Vec2::new(3., 2.), 1., [1.; 4], emit);
+            }
+            Tab::Player => text("INVENTAIRE", Vec2::new(9., 7.), 1., ink, emit),
+        }
+        if self.tab != Tab::Player {
+            emit(
+                Vec2::new(175., 18.),
+                Vec2::new(14., 112.),
+                [0.41, 0.41, 0.41, 1.],
+            );
+            emit(
+                Vec2::new(176., 19.),
+                Vec2::new(12., 14.),
+                [0.59, 0.59, 0.59, 1.],
+            );
+        }
+        let visible = if self.tab == Tab::Player {
+            9..36
+        } else {
+            layout::DISPLAY..layout::DISPLAY + 45
+        };
+        for slot in visible.chain(0..9) {
+            if self.keyboard && (54. ..109.).contains(&(slot_min(slot).y + 1.)) {
+                continue;
+            }
+            let block = match slot {
+                0..9 => self.hotbar[slot],
+                9..36 => self.storage[slot - 9],
+                _ => self.catalogue(slot - layout::DISPLAY),
             };
             slot_art(
                 slot_min(slot),
@@ -160,6 +342,35 @@ impl Inventory {
                 slot == self.active,
                 emit,
             );
+        }
+        if self.tab == Tab::Player {
+            let at = Vec2::new(172., 111.);
+            let tint = if hover == Some(TRASH) {
+                [0.47, 0.17, 0.17, 1.]
+            } else {
+                [0.4, 0.4, 0.4, 1.]
+            };
+            emit(at, Vec2::splat(18.), tint);
+            text("X", at + Vec2::new(6., 4.), 2., [1.; 4], emit);
+        }
+        if self.keyboard {
+            for (slot, at, size, label) in keys() {
+                let tint = if hover == Some(slot) {
+                    [0.38, 0.62, 0.33, 1.]
+                } else {
+                    [0.35, 0.35, 0.36, 1.]
+                };
+                emit(at, size, tint);
+                let mut buf = [0; 4];
+                let label = label.encode_utf8(&mut buf);
+                text(
+                    label,
+                    at + (size - Vec2::new(4.5, 7.5)) * 0.5,
+                    1.5,
+                    [1.; 4],
+                    emit,
+                );
+            }
         }
         let close = if hover == Some(CLOSE) {
             [0.72, 0.23, 0.23, 1.]
@@ -176,7 +387,7 @@ impl Inventory {
             if let Some(held) = self.held {
                 // Keep the hovered slot center visible under a carried item.
                 item(
-                    (cursor + Vec2::new(5., -10.)).clamp(Vec2::ZERO, SIZE - Vec2::splat(12.)),
+                    (cursor + Vec2::new(5., -10.)).clamp(Vec2::ZERO, BODY - Vec2::splat(12.)),
                     12.,
                     held,
                     emit,
@@ -195,8 +406,40 @@ pub(crate) fn inside(point: Vec2, origin: Vec2, size: Vec2) -> bool {
     point.cmpge(origin).all() && point.cmplt(origin + size).all()
 }
 
+fn tab_at(col: u32, top: bool) -> Vec2 {
+    let (x, y) = layout::tab_position(col, top);
+    Vec2::new(x, y)
+}
+
+fn keys() -> impl Iterator<Item = (usize, Vec2, Vec2, char)> {
+    let size = Vec2::new(16., 16.);
+    KEYS.iter()
+        .enumerate()
+        .map(move |(i, &c)| {
+            let (row, col, indent) = match i {
+                0..10 => (0, i, 0.),
+                10..19 => (1, i - 10, 5.),
+                _ => (2, i - 19, 10.),
+            };
+            (
+                KEY_FIRST + i,
+                Vec2::new(8. + col as f32 * 17. + indent, 55. + row as f32 * 18.),
+                size,
+                char::from(c),
+            )
+        })
+        .chain([
+            (ERASE, Vec2::new(139., 91.), size, '<'),
+            (KEY_DONE, Vec2::new(157., 91.), size, '>'),
+        ])
+}
 fn slot_min(slot: usize) -> Vec2 {
-    let (x, y) = layout::tab_slot_position(slot).expect("known creative slot");
+    let (x, y) = if (9..36).contains(&slot) {
+        layout::inventory_slot_position(slot)
+    } else {
+        layout::tab_slot_position(slot)
+    }
+    .expect("known creative slot");
     Vec2::new(x - 1., y - 1.)
 }
 
@@ -260,7 +503,7 @@ impl Wrist {
     }
 
     pub(crate) fn point(self, uv: Vec2) -> Vec3 {
-        let p = (uv - SIZE * 0.5) * Self::METRES;
+        let p = (uv - PANEL_ORIGIN - SIZE * 0.5) * Self::METRES;
         self.center + self.right * p.x + self.down * p.y
     }
 
@@ -277,8 +520,10 @@ impl Wrist {
         }
         let world = origin + ray * t;
         let delta = world - self.center;
-        let uv = Vec2::new(delta.dot(self.right), delta.dot(self.down)) / Self::METRES + SIZE * 0.5;
-        inside(uv, Vec2::ZERO, SIZE).then_some((uv, world))
+        let uv = Vec2::new(delta.dot(self.right), delta.dot(self.down)) / Self::METRES
+            + PANEL_ORIGIN
+            + SIZE * 0.5;
+        inside(uv, PANEL_ORIGIN, SIZE).then_some((uv, world))
     }
 }
 
@@ -329,6 +574,61 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn search_tab_filters_items_and_result_can_be_placed_in_hotbar() {
+        let mut i = Inventory::default();
+        i.toggle();
+        let search = tab_at(6, true) + Vec2::new(8., 8.);
+        let slot = i.at(search).unwrap();
+        assert_eq!(slot, TAB_SEARCH);
+        i.press(slot);
+        i.press(i.at(FIELD + Vec2::ONE).unwrap());
+        for key in b"terr" {
+            let code = KEY_FIRST + KEYS.iter().position(|c| c == key).unwrap();
+            let (_, at, _, _) = keys().find(|&(id, ..)| id == code).unwrap();
+            i.press(i.at(at + Vec2::ONE).unwrap());
+        }
+        i.press(KEY_DONE);
+        assert_eq!(i.catalogue(0), Some(Block::Dirt));
+        assert_eq!(i.catalogue(1), None);
+        i.press(layout::DISPLAY);
+        i.press(5);
+        assert_eq!(i.hotbar[5], Some(Block::Dirt));
+        // Re-selecting the same tab leaves its query alone.
+        i.press(TAB_SEARCH);
+        assert_eq!(i.query, "terr");
+        i.press(TAB_BLOCKS);
+        i.press(TAB_SEARCH);
+        assert!(i.query.is_empty());
+    }
+
+    #[test]
+    fn player_tab_moves_items_into_storage_and_only_discards_with_trash() {
+        let mut i = Inventory::default();
+        i.toggle();
+        i.press(i.at(tab_at(6, false) + Vec2::splat(18.)).unwrap());
+        assert_eq!(i.at(slot_min(14) + Vec2::splat(8.)), Some(14));
+        i.press(2);
+        i.press(14);
+        assert_eq!(i.storage[5], Some(Block::Grass));
+        assert_eq!(i.hotbar[2], None);
+        i.press(14);
+        i.press(TRASH);
+        i.toggle();
+        assert_eq!(i.storage[5], None);
+    }
+
+    #[test]
+    fn closing_after_creative_replacement_returns_the_displaced_item() {
+        let mut i = Inventory::default();
+        i.toggle();
+        i.press(layout::DISPLAY + 1);
+        i.press(0);
+        i.toggle();
+        assert_eq!(i.hotbar[0], Some(Block::Dirt));
+        assert_eq!(i.hotbar[3], Some(Block::Stone));
+    }
+
     #[test]
     fn trigger_requires_release_after_tracking_loss() {
         let mut e = Edge::default();

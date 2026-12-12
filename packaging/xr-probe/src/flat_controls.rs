@@ -54,9 +54,12 @@ impl Layout {
     }
 
     pub(crate) fn panel(&self) -> (Vec2, f32) {
-        use crate::inventory::SIZE;
+        use crate::inventory::{PANEL_ORIGIN, SIZE};
         let scale = (self.size.x * 0.90 / SIZE.x).min(self.size.y * 0.93 / SIZE.y);
-        ((self.size - SIZE * scale) * 0.5, scale)
+        (
+            (self.size - SIZE * scale) * 0.5 - PANEL_ORIGIN * scale,
+            scale,
+        )
     }
 
     pub(crate) fn button_radius(&self) -> f32 {
@@ -236,6 +239,7 @@ mod tests {
                     .all(|(_, p)| p.distance(layout.inventory_icon()) > 2. * hit)
             );
             let (origin, scale) = layout.panel();
+            let origin = origin + crate::inventory::PANEL_ORIGIN * scale;
             assert!(origin.min_element() > 0.);
             assert!(
                 (origin + crate::inventory::SIZE * scale)

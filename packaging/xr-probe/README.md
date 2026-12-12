@@ -564,3 +564,16 @@ The left-arm panel is Horizon's adaptation, not QuestCraft's default menu.
 This preview supports the demo's three creative blocks. It does not yet
 port the PC's full catalogue, resource visuals, search, tabs, or survival
 stack, equipment and crafting screens. Do not treat it as full PC parity.
+
+### 0.20.0: Creative tabs and search on the demo
+
+The item picker uses desktop tab, search field and player-storage coordinates.
+**Blocs** lists the demo items. **Rech** filters by French or English name
+or item identifier. Tap/click the search field to type on the shared in-panel
+keyboard, then use **>** to hide it. **Sac** opens three storage rows and the
+hotbar, with click/drag transfer and an explicit discard slot.
+
+Touch and the right-hand VR ray share the same selection and hit regions.
+The demo still has three blocks; the full desktop resource catalogue, item
+stacks, crafting, desktop skin and persistent player inventory are not
+included. No existing world save is migrated or changed.

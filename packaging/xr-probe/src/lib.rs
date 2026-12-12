@@ -24,6 +24,8 @@ mod flat_surface;
 mod interop;
 #[cfg(feature = "horizon-mesh-probe")]
 mod inventory;
+#[cfg(feature = "horizon-mesh-probe")]
+mod inventory_text;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_generation;

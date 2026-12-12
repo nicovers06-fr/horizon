@@ -49,7 +49,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec4f };
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Wrist inventory vertices"),
-            size: 128 * 1024,
+            size: 256 * 1024,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
