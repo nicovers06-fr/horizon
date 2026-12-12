@@ -30,7 +30,27 @@ def block(name, properties=()):
     return state + b"\0"
 
 
-def chunk_bytes(cx, cz, version, imported=False, grid=False):
+def relief_block(x, y, z):
+    # A gentle descent due north from spawn, then a high arch and asymmetric
+    # lookout. All geometry and textures are original preview fixtures.
+    half = -min(8, max(0, -z - 1) // 2)
+    full, slab = divmod(half, 2)
+    if -9 <= y < full:
+        return 1 if y == full - 1 and not slab else 3
+    if y == full and slab:
+        return 7
+    if z == -19 and -4 <= x <= 4 and (
+        (abs(x) >= 3 and full <= y <= 8) or 7 <= y <= 8
+    ):
+        return 2
+    if 5 <= x <= 7 and -25 <= z <= -23 and full <= y <= 18:
+        border = x != 6 or z != -24
+        if border and (y % 4 != 2 or (x + z) % 2 == 0):
+            return 2 if y != 18 else 4
+    return 0
+
+
+def chunk_bytes(cx, cz, version, imported=False, grid=False, relief=False):
     # This fixture crosses both signed region boundaries. Make an asymmetric
     # stone wall and an oak frame on a patterned floor near spawn.
     words = [0] * 256
@@ -83,22 +103,37 @@ def chunk_bytes(cx, cz, version, imported=False, grid=False):
         palette.append(block("stone_stairs", (
             ("facing", facing), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")
         )))
-    states = field(9, "palette", sequence(10, palette))
-    states += field(12, "data", struct.pack(">i256Q", len(words), *words))
-    section = field(1, "Y", bytes([4])) + field(10, "block_states", states + b"\0") + b"\0"
+    def section(height, words):
+        states = field(9, "palette", sequence(10, palette))
+        states += field(12, "data", struct.pack(">i256Q", len(words), *words))
+        return field(1, "Y", bytes([height])) + field(10, "block_states", states + b"\0") + b"\0"
+
+    if relief:
+        sections = []
+        for sy in range(3, 6):
+            relief_words = [0] * 256
+            for i in range(4096):
+                x = (i & 15) + 16 * cx
+                y = (i >> 8) + sy * 16 - 65
+                z = ((i >> 4) & 15) + 16 * cz
+                relief_words[i // 16] |= relief_block(x, y, z) << ((i % 16) * 4)
+            if any(relief_words):
+                sections.append(section(sy, relief_words))
+    else:
+        sections = [section(4, words)]
     root = b"\x0a\0\0"
     for name, value in (("DataVersion", version), ("xPos", cx), ("zPos", cz)):
         root += field(3, name, struct.pack(">i", value))
-    root += field(9, "sections", sequence(10, [section])) + b"\0"
+    root += field(9, "sections", sequence(10, sections)) + b"\0"
     return zlib.compress(root)
 
 
-def region(columns, rows, version, imported=False, grid=False):
+def region(columns, rows, version, imported=False, grid=False, relief=False):
     header = bytearray(8192)
     data = bytearray()
     for cx in columns:
         for cz in rows:
-            compressed = chunk_bytes(cx, cz, version, imported, grid)
+            compressed = chunk_bytes(cx, cz, version, imported, grid, relief)
             record = struct.pack(">IB", len(compressed) + 1, 2) + compressed
             slot = (cx & 31) + (cz & 31) * 32
             sectors = (len(record) + 4095) // 4096
@@ -115,19 +150,20 @@ def main():
     parser.add_argument("--stream", action="store_true", help="generate the full seven-row Anvil trail")
     parser.add_argument("--import-zip", action="store_true", help="write a distinctive headset import ZIP")
     parser.add_argument("--grid-zip", action="store_true", help="write a two-axis import ZIP")
+    parser.add_argument("--relief-zip", action="store_true", help="write a multi-section valley preview ZIP")
     args = parser.parse_args()
-    if sum((args.rust, args.stream, args.import_zip, args.grid_zip)) > 1:
+    if sum((args.rust, args.stream, args.import_zip, args.grid_zip, args.relief_zip)) > 1:
         parser.error("select only one output mode")
     version_file = Path(__file__).resolve().parents[2] / "crates/horizon-core/src/version.rs"
     version = int(re.search(r"pub const DATA_VERSION: i32 = (\d+);", version_file.read_text())[1])
     out = args.destination
-    if args.grid_zip:
+    if args.grid_zip or args.relief_zip:
         with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("horizon-preview.txt", "horizon-anvil-preview-v1\n")
-            archive.writestr("origin.txt", "0 64 0 5 5\n")
+            archive.writestr("origin.txt", "0 64 0 5 5 -9 20\n" if args.relief_zip else "0 64 0 5 5\n")
             for rx, xs in ((-1, range(-2, 0)), (0, range(0, 3))):
                 for rz, zs in ((-1, range(-2, 0)), (0, range(0, 3))):
-                    archive.writestr(f"region/r.{rx}.{rz}.mca", region(xs, zs, version, grid=True))
+                    archive.writestr(f"region/r.{rx}.{rz}.mca", region(xs, zs, version, grid=True, relief=args.relief_zip))
         return
     if args.import_zip:
         with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as archive:

@@ -27,6 +27,8 @@ pub(crate) struct Arena {
     preview: Option<crate::region_preview::Patch>,
     #[cfg(feature = "horizon-mesh-probe")]
     stream: Option<crate::preview_stream::Stream>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    preview_height: std::ops::RangeInclusive<i32>,
 }
 
 /// Keep the launch scene, including its writer and pending saves, resident.
@@ -91,6 +93,8 @@ impl Default for Arena {
             preview: None,
             #[cfg(feature = "horizon-mesh-probe")]
             stream: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            preview_height: Y,
         }
     }
 }
@@ -151,6 +155,7 @@ impl Arena {
         &mut self,
         source: crate::region_preview::DiskPreview,
     ) -> anyhow::Result<()> {
+        let height = source.height.clone();
         if let Some(radius) = source.grid {
             self.stream = Some(crate::preview_stream::Stream::grid(source, radius)?);
             self.preview = None;
@@ -161,6 +166,7 @@ impl Arena {
             self.preview = Some(source.patch()?);
             self.stream = None;
         }
+        self.preview_height = height;
         self.mesh_cache = Default::default();
         Ok(())
     }
@@ -189,7 +195,7 @@ impl Arena {
                 self.stream
                     .as_ref()
                     .map_or(X, crate::preview_stream::Stream::x_range),
-                Y,
+                self.preview_height.clone(),
                 self.stream
                     .as_ref()
                     .map_or(Z, crate::preview_stream::Stream::z_range),
@@ -200,12 +206,12 @@ impl Arena {
     }
 
     fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
-        if !Y.contains(&y) {
-            return None;
-        }
         #[cfg(feature = "horizon-mesh-probe")]
         if let Some(stream) = &self.stream {
             return stream.get(p);
+        }
+        if !Y.contains(&y) {
+            return None;
         }
         if !X.contains(&x) || !Z.contains(&z) {
             return None;
@@ -290,13 +296,31 @@ impl Arena {
         let lo = ((local - Vec3::splat(RADIUS)) / half).floor().as_ivec3();
         let hi = ((local + Vec3::splat(RADIUS)) / half).floor().as_ivec3();
         let footprint = || (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
-        // Do not walk off the edge of the loaded patch.
-        if footprint().any(|(x, z)| self.voxel([x.div_euclid(2), -1, z.div_euclid(2)]).is_none()) {
+        let extended = self.preview_height != Y;
+        let (xs, zs) = self
+            .stream
+            .as_ref()
+            .map_or((X, Z), |s| (s.x_range(), s.z_range()));
+        // The legacy band has an unbroken reference floor. Extended maps
+        // can instead have ground below that level and are bounded by tiles.
+        if footprint().any(|(x, z)| {
+            let (x, z) = (x.div_euclid(2), z.div_euclid(2));
+            if extended {
+                !xs.contains(&x) || !zs.contains(&z)
+            } else {
+                self.voxel([x, -1, z]).is_none()
+            }
+        }) {
             return None;
         }
         // Six half cells are 1.86 metres. Check the same occupied cells used
         // by the mesh, rather than treating a slab or stair as a cube.
-        ((feet - 1).max(0)..=feet + 1).rev().find(|&y| {
+        let floor = if extended {
+            2 * *self.preview_height.start() + 1
+        } else {
+            0
+        };
+        ((feet - 1).max(floor)..=feet + 1).rev().find(|&y| {
             footprint().any(|(x, z)| self.preview_solid([x, y - 1, z]))
                 && footprint()
                     .all(|(x, z)| (y..y + 6).all(|level| !self.preview_solid([x, level, z])))

@@ -445,3 +445,23 @@ in place with version code 17; the app package and arena save are unchanged.
 Provide the Android display handle as well as the native window handle.
 wgpu otherwise rejects the phone surface before reaching the Android Vulkan
 backend. Install version code 18 over 0.13.0; the OpenXR path is unchanged.
+
+### 0.14.0: Explore below the spawn level
+
+A rectangular preview can append minimum and maximum local Y to its
+five-number marker. For example, `0 64 0 5 5 -9 20` loads a 30-layer
+band (maximum 32) spanning both below the spawn floor and above the old
+ceiling. Other markers are unchanged. Terrain beyond the band is not
+loaded; unsupported blocks and overly complex tiles are rejected by
+preview validation. The world stays read-only and the arena is unchanged.
+
+Generate a valley with `make-preview-sample.py --relief-zip PATH`.
+Open the unextracted ZIP with Horizon, then walk straight down the
+terraces, pass through the tall stone arch and return to spawn. Use the
+left stick on Android phones and the left controller stick on Android
+VR / Linux ARM64 VR. Real phone and headset tests are separate from CI.
+
+Keep shared gameplay compatible with Android touch phones, Meta Quest 3
+and PICO 4 (native Android OpenXR), and Steam Frame (native Linux ARM64
+OpenXR). A successful build or a pass on one device does not validate
+the other devices.

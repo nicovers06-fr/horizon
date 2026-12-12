@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     io::{self, Read},
+    ops::RangeInclusive,
     path::Path,
 };
 
@@ -24,12 +25,70 @@ use crate::{
 
 const MAX_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 
+const AIR: u16 = u16::MAX;
+// A nine-tile window is bounded to 20.8 MB of final terrain vertices.
+const MAX_TILE_QUADS: usize = 16_000;
+
 #[derive(Debug)]
-pub(crate) struct Patch(HashMap<[i32; 3], u16>);
+pub(crate) struct Patch {
+    min: [i32; 3],
+    size: [usize; 3],
+    cells: Box<[u16]>,
+}
 
 impl Patch {
     pub(crate) fn get(&self, cell: [i32; 3]) -> Option<u16> {
-        self.0.get(&cell).copied()
+        let material = self.cells[self.index(cell)?];
+        (material != AIR).then_some(material)
+    }
+
+    fn index(&self, cell: [i32; 3]) -> Option<usize> {
+        let local =
+            std::array::from_fn::<_, 3, _>(|axis| cell[axis].abs_diff(self.min[axis]) as usize);
+        (0..3)
+            .all(|axis| cell[axis] >= self.min[axis] && local[axis] < self.size[axis])
+            .then(|| (local[1] * self.size[2] + local[2]) * self.size[0] + local[0])
+    }
+
+    fn check_mesh_budget(&self) -> Result<()> {
+        use crate::preview_shapes::{mask, solid};
+        let [w, _, d] = self.size;
+        let mut faces = 0;
+        for (i, &material) in self.cells.iter().enumerate() {
+            if material == AIR {
+                continue;
+            }
+            let cell = [i % w, i / (w * d), (i / w) % d];
+            let base =
+                std::array::from_fn::<_, 3, _>(|axis| (self.min[axis] + cell[axis] as i32) * 2);
+            let block = |p| self.get(p);
+            for bit in 0..8 {
+                if mask(material) & (1 << bit) == 0 {
+                    continue;
+                }
+                let [x, y, z] = [
+                    base[0] + (bit & 1),
+                    base[1] + (bit >> 2),
+                    base[2] + ((bit >> 1) & 1),
+                ];
+                for p in [
+                    [x - 1, y, z],
+                    [x + 1, y, z],
+                    [x, y - 1, z],
+                    [x, y + 1, z],
+                    [x, y, z - 1],
+                    [x, y, z + 1],
+                ] {
+                    faces += usize::from(!solid(p, block));
+                }
+                // Outside the tile was treated as air, so seams cannot increase this estimate.
+                ensure!(
+                    faces <= MAX_TILE_QUADS,
+                    "preview tile exceeds the terrain mesh budget"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -40,7 +99,7 @@ impl Patch {
     }
 
     pub(crate) fn bundled_row(row: i32) -> Result<Self> {
-        Self::from_chunks([0, 64, 0], X, row * 16..=(row * 16 + 15).min(3), |key| {
+        Self::from_chunks([0, 64, 0], X, Y, row * 16..=(row * 16 + 15).min(3), |key| {
             let bytes =
                 bundled_sample::chunk(key.x, key.z).context("missing bundled terrain chunk")?;
             Ok(ChunkRecord {
@@ -53,21 +112,30 @@ impl Patch {
 
     fn from_chunks(
         [ox, oy, oz]: [i32; 3],
-        xs: std::ops::RangeInclusive<i32>,
-        zs: std::ops::RangeInclusive<i32>,
+        xs: RangeInclusive<i32>,
+        ys: RangeInclusive<i32>,
+        zs: RangeInclusive<i32>,
         mut record: impl FnMut(ChunkPos) -> Result<ChunkRecord>,
     ) -> Result<Self> {
         ensure!(
             (-29_999_980..=29_999_980).contains(&ox)
                 && (-29_999_980..=29_999_980).contains(&oz)
-                && (-64..=314).contains(&oy),
+                && (-64..=319).contains(&oy)
+                && oy + *ys.start() + 1 >= -64
+                && oy + *ys.end() < 319,
             "preview coordinates outside Overworld bounds"
         );
 
-        let mut cells = HashMap::new();
+        let min = [*xs.start(), *ys.start(), *zs.start()];
+        let size = [xs.clone().count(), ys.clone().count(), zs.clone().count()];
+        let mut patch = Self {
+            min,
+            size,
+            cells: vec![AIR; size.iter().product()].into_boxed_slice(),
+        };
         let local = |x: i32, y: i32, z: i32| BlockPos::new(ox + x, oy + y + 1, oz + z);
-        let first = local(*xs.start(), *Y.start(), *zs.start());
-        let last = local(*xs.end(), *Y.end(), *zs.end());
+        let first = local(*xs.start(), *ys.start(), *zs.start());
+        let last = local(*xs.end(), *ys.end(), *zs.end());
         for cx in first.chunk().x..=last.chunk().x {
             for cz in first.chunk().z..=last.chunk().z {
                 let key = ChunkPos::new(cx, cz);
@@ -99,12 +167,11 @@ impl Patch {
                         decoded.insert(i32::from(*y), preview_registry::decode_section(states)?);
                     }
                 }
-                for x in xs.clone() {
-                    for z in zs.clone() {
-                        if local(x, 0, z).chunk() != key {
-                            continue;
-                        }
-                        for y in Y {
+                let tile_x = (*xs.start()).max(cx * 16 - ox)..=(*xs.end()).min(cx * 16 + 15 - ox);
+                let tile_z = (*zs.start()).max(cz * 16 - oz)..=(*zs.end()).min(cz * 16 + 15 - oz);
+                for x in tile_x {
+                    for z in tile_z.clone() {
+                        for y in ys.clone() {
                             let p = local(x, y, z);
                             let Some(section) = decoded.get(&p.section().y) else {
                                 continue;
@@ -112,14 +179,18 @@ impl Patch {
                             if let Some(value) =
                                 preview_registry::material(section.get(p.section_index())?)
                             {
-                                cells.insert([x, y, z], value);
+                                let index = patch.index([x, y, z]).expect("in tile");
+                                patch.cells[index] = value;
                             }
                         }
                     }
                 }
             }
         }
-        Ok(Self(cells))
+        if ys != Y {
+            patch.check_mesh_budget()?;
+        }
+        Ok(patch)
     }
 
     fn validate_spawn(self) -> Result<Self> {
@@ -147,6 +218,7 @@ pub(crate) struct DiskPreview {
     origin: [i32; 3],
     pub(crate) rows: Option<i32>,
     pub(crate) grid: Option<[i32; 2]>,
+    pub(crate) height: RangeInclusive<i32>,
 }
 
 impl DiskPreview {
@@ -165,7 +237,13 @@ impl DiskPreview {
             .split_whitespace()
             .map(str::parse::<i32>)
             .collect::<Result<Vec<_>, _>>()?;
-        let (origin, rows, grid) = match coords.as_slice() {
+        let (base, height) = match coords.as_slice() {
+            [_, _, _, _, _, lo @ -24..=-1, hi @ 4..=30] if hi - lo < 32 => {
+                (&coords[..5], *lo..=*hi)
+            }
+            _ => (coords.as_slice(), Y),
+        };
+        let (origin, rows, grid) = match base {
             [x, y, z] => ([*x, *y, *z], None, None),
             [x, y, z, rows @ 2..=64] if *z >= -29_999_980 + (rows - 1) * 16 => {
                 ([*x, *y, *z], Some(*rows), None)
@@ -177,7 +255,7 @@ impl DiskPreview {
                 ([*x, *y, *z], None, Some([width / 2, depth / 2]))
             }
             _ => anyhow::bail!(
-                "origin.txt needs X Y Z ground coordinates followed by optional 2–64 rows or odd grid width and depth (3–9)"
+                "origin.txt needs X Y Z ground coordinates followed by optional 2–64 rows or odd grid width/depth (3–9) and optional minimum/maximum local height"
             ),
         };
         Ok(Some(Self {
@@ -185,6 +263,7 @@ impl DiskPreview {
             origin,
             rows,
             grid,
+            height,
         }))
     }
 
@@ -207,7 +286,7 @@ impl DiskPreview {
     ) -> Result<Patch> {
         let mut regions = HashMap::new();
         let dir = self.world.join("region");
-        Patch::from_chunks(self.origin, xs, zs, |key| {
+        Patch::from_chunks(self.origin, xs, self.height.clone(), zs, |key| {
             let (cx, cz) = (key.x, key.z);
             let region = (cx >> 5, cz >> 5);
             let file = match regions.entry(region) {
@@ -264,19 +343,28 @@ pub(crate) mod tests {
                     .set((1 << 8) | (9 << 4) | 13, state(raised))
                     .unwrap();
             }
+            self.write_sections(x, z, [(4, section)])
+        }
+
+        fn write_sections(
+            &self,
+            x: i32,
+            z: i32,
+            sections: impl IntoIterator<Item = (i8, PalettedContainer)>,
+        ) -> std::path::PathBuf {
+            let sections = sections
+                .into_iter()
+                .map(|(y, section)| {
+                    Tag::compound([("Y", Tag::Byte(y)), ("block_states", section.to_nbt())])
+                })
+                .collect();
             let root = NamedTag {
                 name: "".into(),
                 tag: Tag::compound([
                     ("DataVersion", Tag::Int(DATA_VERSION)),
                     ("xPos", Tag::Int(x)),
                     ("zPos", Tag::Int(z)),
-                    (
-                        "sections",
-                        Tag::List(vec![Tag::compound([
-                            ("Y", Tag::Byte(4)),
-                            ("block_states", section.to_nbt()),
-                        ])]),
-                    ),
+                    ("sections", Tag::List(sections)),
                 ]),
             };
             let key = ChunkPos::new(x, z);
@@ -324,6 +412,115 @@ pub(crate) mod tests {
         for (original, path) in files {
             assert_eq!(fs::read(path).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn relief_mesh_and_walking_cross_sections_on_both_sides_of_spawn() {
+        use crate::world::{Arena, Player};
+        use glam::{Vec2, Vec3};
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("origin.txt"), "0 64 0 3 3 -8 20").unwrap();
+        let state = |name| Tag::compound([("Name", Tag::String(JavaString::from(name)))]);
+        let slab = Tag::compound([
+            ("Name", Tag::String("minecraft:stone_slab".into())),
+            (
+                "Properties",
+                Tag::compound([
+                    ("type", Tag::String("bottom".into())),
+                    ("waterlogged", Tag::String("false".into())),
+                ]),
+            ),
+        ]);
+        for cx in [-1, 0] {
+            for cz in [-1, 0] {
+                let sections = (3..=5).map(|sy| {
+                    let mut section =
+                        PalettedContainer::uniform(state("minecraft:air"), 4096, 4).unwrap();
+                    for i in 0..4096 {
+                        let x = cx * 16 + (i & 15) as i32;
+                        let z = cz * 16 + ((i >> 4) & 15) as i32;
+                        let y = i32::from(sy) * 16 + (i >> 8) as i32 - 65;
+                        let half = -(((-z - 1).max(0) / 2).min(4));
+                        let floor = half.div_euclid(2);
+                        let block = if (-8..floor).contains(&y)
+                            || (x == 3 && z == -10 && (floor..=17).contains(&y))
+                        {
+                            Some(state("minecraft:stone"))
+                        } else if y == floor && half.rem_euclid(2) == 1 {
+                            Some(slab.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(block) = block {
+                            section.set(i, block).unwrap();
+                        }
+                    }
+                    (sy, section)
+                });
+                fixture.write_sections(cx, cz, sections);
+            }
+        }
+        let mut scene = Arena::default();
+        assert!(scene.load_preview(&fixture.0).unwrap());
+        let bytes = scene.mesh();
+        let vertices: &[horizon_assets::terrain_vertex::TerrainVertex] =
+            bytemuck::cast_slice(&bytes);
+        assert!(vertices.iter().any(|v| v.pos[1] > 10.));
+        assert!(vertices.iter().any(|v| v.pos[1] < -4.));
+        let mut player = Player::default();
+        for i in 0..160 {
+            player.tick(
+                &scene,
+                Vec3::ZERO,
+                Vec3::NEG_Z,
+                [Vec2::Y, Vec2::ZERO],
+                i * 30_000_000,
+                false,
+            );
+        }
+        let valley = player.transform().transform_point3(Vec3::ZERO);
+        assert!(
+            valley.z < -5. && (-1.25..=-1.23).contains(&valley.y),
+            "{valley:?}"
+        );
+        for i in 160..335 {
+            player.tick(
+                &scene,
+                Vec3::ZERO,
+                Vec3::NEG_Z,
+                [Vec2::NEG_Y, Vec2::ZERO],
+                i * 30_000_000,
+                false,
+            );
+        }
+        let plateau = player.transform().transform_point3(Vec3::ZERO);
+        assert!(plateau.z > -1. && plateau.y.abs() < 0.01, "{plateau:?}");
+    }
+
+    #[test]
+    fn relief_rejects_excessive_height_and_pathological_mesh() {
+        let f = Fixture::new();
+        for marker in ["0 64 0 3 3 -24 20", "0 64 0 3 3 0 20", "0 64 0 3 3 -8 31"] {
+            fs::write(f.0.join("origin.txt"), marker).unwrap();
+            assert!(DiskPreview::open(&f.0).is_err());
+        }
+        let size = [16, 32, 16];
+        let mut p = Patch {
+            min: [0; 3],
+            size,
+            cells: vec![AIR; size.iter().product()].into_boxed_slice(),
+        };
+        for x in 0..16 {
+            for y in 0..32 {
+                for z in 0..16 {
+                    if (x + y + z) % 2 == 0 {
+                        let i = p.index([x, y, z]).unwrap();
+                        p.cells[i] = 3;
+                    }
+                }
+            }
+        }
+        assert!(p.check_mesh_budget().is_err());
     }
 
     #[test]
