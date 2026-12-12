@@ -50,6 +50,42 @@ impl Patch {
             .then(|| (local[1] * self.size[2] + local[2]) * self.size[0] + local[0])
     }
 
+    #[cfg(feature = "horizon-solo-wire")]
+    pub(crate) fn from_server_section(cells: Vec<Option<u16>>) -> Result<Self> {
+        ensure!(cells.len() == 4096, "expected one full block section");
+        let patch = Self {
+            min: [0; 3],
+            size: [16; 3],
+            cells: cells
+                .into_iter()
+                .map(|value| value.unwrap_or(AIR))
+                .collect(),
+        };
+        patch.check_mesh_budget()?;
+        Ok(patch)
+    }
+
+    #[cfg(feature = "horizon-solo-wire")]
+    pub(crate) fn apply_server_block(
+        &mut self,
+        cell: [i32; 3],
+        value: Option<u16>,
+    ) -> Result<bool> {
+        let index = self
+            .index(cell)
+            .context("update outside replicated section")?;
+        let next = value.unwrap_or(AIR);
+        if self.cells[index] == next {
+            return Ok(false);
+        }
+        let old = std::mem::replace(&mut self.cells[index], next);
+        if let Err(error) = self.check_mesh_budget() {
+            self.cells[index] = old;
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     pub(crate) fn check_edit_budget(mut self, cell: [i32; 3], place: bool) -> Result<()> {
         let index = self.index(cell).context("edit outside decoded patch")?;
         self.cells[index] = if place { 3 } else { AIR };

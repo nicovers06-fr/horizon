@@ -785,11 +785,29 @@ face and exact within-block cursor, not the predicted placement cell.
 cargo run --locked --features horizon-solo-wire -- --check-solo-wire
 ```
 
-The check uses the real local packet codec in both directions of the pipe
-pair (writer and receiving reader). The receiving end only checks the decoded
-request; it is not a simulated or integrated world server, and never replies
-with a made-up acknowledgement. No Minecraft installation is needed for
-this wire check. The feature is not included in the playable APK. This does
-not change controls, run the game loop, or make the Windows client portable.
-The next seam is to have the renderer consume native server chunk and block
-updates after a real solo login, with the server owning saves and simulation.
+The wire check decodes requests at a receiving endpoint and separately
+drives one renderer section with framed, synthetic server updates. Different
+registry IDs, negative sections, acknowledgement without terrain change,
+unknown states, and a forgotten chunk are covered. This is not a real world
+server: it does not claim that a real server has accepted the XR request.
+The developer feature is not included in the playable APK.
+
+### Actual solo-server persistence oracle (Linux)
+
+With your private prepared 26.3 resources and built `horizon-client` and
+`horizon-ctl` binaries, run from the repository root:
+
+```sh
+python3 tools/native_solo_copy_e2e.py --resources /path/to/prepared/26.3 --bin-dir target/fast
+```
+
+This separate host harness starts the desktop solo game headless, generates a
+fixture, and copies it into an isolated game directory. It aims and clicks
+normally in the copy, asks the integrated server to confirm the new block,
+requires a clean quit and released save lock, reopens and checks the same
+state again, and checks the original save digest. It does not exercise XR
+hardware or attach the XR transport to the game. With no prepared resources,
+the live harness fails preflight rather than passing or silently skipping.
+CI checks its offline lock/hash helpers but cannot run the live oracle
+without private game data. For preparation, see
+[Horizon native client](../../docs/native-client.md#run-from-a-checkout).

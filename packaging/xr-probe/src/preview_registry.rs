@@ -187,6 +187,18 @@ pub(crate) fn decode_section(container: &Tag) -> Result<BlockSection<'static>> {
     Ok(BlockSection::from_nbt(&container, registry())?)
 }
 
+/// Canonical network IDs cannot be used with the small preview registry.
+#[cfg(feature = "horizon-solo-wire")]
+pub(crate) fn server_material(source: &BlockRegistry, wire_id: i32) -> Result<Option<u16>> {
+    let descriptor = source
+        .state(BlockStateId(u32::try_from(wire_id)?))
+        .context("unknown server block state ID")?;
+    let id = registry()
+        .id(descriptor)
+        .with_context(|| format!("unsupported preview state: {}", descriptor.name))?;
+    Ok(material(id))
+}
+
 /// Choose a render material using the resolved canonical state, not raw tags.
 pub(crate) fn material(id: BlockStateId) -> Option<u16> {
     let state = registry().state(id).expect("decoded block state");

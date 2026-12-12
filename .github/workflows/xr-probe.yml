@@ -6,6 +6,8 @@ on:
     paths:
       - CONTROLS.md
       - packaging/xr-probe/**
+      - tools/native_solo_copy_e2e.py
+      - tools/test_native_solo_copy_e2e.py
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/mesher.rs
@@ -25,6 +27,8 @@ on:
     paths:
       - CONTROLS.md
       - packaging/xr-probe/**
+      - tools/native_solo_copy_e2e.py
+      - tools/test_native_solo_copy_e2e.py
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/mesher.rs
@@ -95,6 +99,8 @@ jobs:
         run: |
           cargo +1.95.0 clippy --locked --all-targets --features horizon-solo-wire -- -D warnings
           cargo +1.95.0 run --locked --features horizon-solo-wire -- --check-solo-wire
+      - name: Validate private-save evidence helpers
+        run: python3 tools/test_native_solo_copy_e2e.py
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |
