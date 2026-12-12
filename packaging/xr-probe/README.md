@@ -439,3 +439,9 @@ right thumb and tap minus or plus with it while still moving. Each press
 does one edit, using the same reach, collision and read-only rules as VR.
 Home/resume and input cancellation clear both on-screen sticks. Install
 in place with version code 17; the app package and arena save are unchanged.
+
+### 0.13.1: Fix phone startup
+
+Provide the Android display handle as well as the native window handle.
+wgpu otherwise rejects the phone surface before reaching the Android Vulkan
+backend. Install version code 18 over 0.13.0; the OpenXR path is unchanged.

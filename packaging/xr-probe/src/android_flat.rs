@@ -13,10 +13,10 @@ use jni::{
     objects::{JObject, JValue},
     refs::Global,
 };
-use raw_window_handle::{AndroidNdkWindowHandle, RawWindowHandle};
 
 use crate::{
     flat_controls::{Action, Controls, Layout},
+    flat_surface::android_surface_target,
     terrain::{DEPTH, SKY, Terrain, reverse},
     world::{Arena, ORIGIN, Player, SampleSwitch},
 };
@@ -272,14 +272,9 @@ impl Renderer {
         instance_desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(instance_desc);
         // SAFETY: NativeWindow retains the handle and outlives the surface.
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: None,
-                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(
-                    window.ptr().cast(),
-                )),
-            })?
-        };
+        let surface =
+            unsafe { instance.create_surface_unsafe(android_surface_target(window.ptr().cast())) }
+                .context("create phone Vulkan surface")?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()

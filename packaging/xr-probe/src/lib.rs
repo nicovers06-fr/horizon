@@ -12,6 +12,8 @@ mod chunk_mesh;
 mod chunks;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
 mod flat_controls;
+#[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
+mod flat_surface;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 mod math;

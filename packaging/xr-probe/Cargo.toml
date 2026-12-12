@@ -38,6 +38,7 @@ glam = "0.30"
 openxr = "=0.22.0"
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"], optional = true }
 pollster = { version = "0.4", optional = true }
+raw-window-handle = { version = "0.6.2", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ctrlc = "3"
@@ -45,7 +46,6 @@ ctrlc = "3"
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 jni = { version = "0.22.4", optional = true }
-raw-window-handle = { version = "0.6.2", optional = true }
 android_logger = "0.15"
 log = "0.4"
 
