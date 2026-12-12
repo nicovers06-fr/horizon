@@ -80,6 +80,7 @@ pub struct SoloPlay {
     state_count: usize,
     sequence: i32,
     ack: Option<i32>,
+    correction: u64,
 }
 
 impl SoloEngine {
@@ -93,6 +94,7 @@ impl SoloEngine {
             state_count: self.block_registry().len(),
             sequence: 0,
             ack: None,
+            correction: 0,
         })
     }
 }
@@ -178,6 +180,7 @@ impl SoloPlay {
             C::PlayerPosition(packet) => {
                 let pose = self.pose.unwrap_or_default().corrected(&packet)?;
                 self.pose = Some(pose);
+                self.correction = self.correction.wrapping_add(1);
                 let [x, y, z] = pose.feet;
                 self.send(S::AcceptTeleportation(play::AcceptTeleportation {
                     id: packet.teleport,
@@ -249,6 +252,10 @@ impl SoloPlay {
     }
     pub fn pose(&self) -> Option<SoloPose> {
         self.pose
+    }
+    /// Changes only when the server supplies a corrected pose.
+    pub fn correction(&self) -> u64 {
+        self.correction
     }
     pub fn acknowledged_sequence(&self) -> Option<i32> {
         self.ack
@@ -332,6 +339,34 @@ impl SoloPlay {
             hit.face,
             hit.point,
             false,
+            self.sequence,
+        ));
+        Ok(self.sequence)
+    }
+
+    /// Begin mining a visible block. The server decides whether the first
+    /// action is enough (creative mode) and owns the resulting update.
+    pub fn start_destroy_main_hand(&mut self, block: [i32; 3], face: [i32; 3]) -> Result<i32> {
+        if !self.playable()
+            || self.replica.as_ref().and_then(|v| v.block(block)).is_none()
+            || ![
+                -33_554_432..=33_554_431,
+                -2048..=2047,
+                -33_554_432..=33_554_431,
+            ]
+            .iter()
+            .zip(block)
+            .all(|(range, coord)| range.contains(&coord))
+        {
+            return Err("solo mining target is not loaded or representable".into());
+        }
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or("solo input sequence exhausted")?;
+        self.send(block_input::start_destroy(
+            block,
+            block_input::face_direction(face),
             self.sequence,
         ));
         Ok(self.sequence)

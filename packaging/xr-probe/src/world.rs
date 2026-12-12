@@ -22,6 +22,8 @@ use anyhow::Context;
 
 #[cfg_attr(not(feature = "horizon-chunk-probe"), derive(Default))]
 pub(crate) struct Arena {
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) live: Option<crate::live_solo::LiveScene>,
     #[cfg(not(feature = "horizon-chunk-probe"))]
     changes: BTreeMap<[i32; 3], Option<u16>>,
     #[cfg(feature = "horizon-chunk-probe")]
@@ -126,6 +128,8 @@ impl Default for Arena {
             }
         }
         Self {
+            #[cfg(feature = "horizon-live-solo")]
+            live: None,
             grid,
             writer: None,
             #[cfg(feature = "horizon-mesh-probe")]
@@ -160,7 +164,48 @@ impl Arena {
 
     #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn is_preview(&self) -> bool {
-        self.preview.is_some() || self.stream.is_some()
+        self.is_live() || self.preview.is_some() || self.stream.is_some()
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn is_live(&self) -> bool {
+        #[cfg(feature = "horizon-live-solo")]
+        return self.live.is_some();
+        #[cfg(not(feature = "horizon-live-solo"))]
+        false
+    }
+
+    /// The same loaded scene and action route are used by both render loops.
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn edit_from_ray(
+        &mut self,
+        origin: Vec3,
+        ray: Vec3,
+        place: bool,
+        head: Vec3,
+    ) -> anyhow::Result<bool> {
+        let Some((hit, point)) = self.trace_hit(origin, ray) else {
+            return Ok(false);
+        };
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &mut self.live {
+            live.action(&hit, point, place)?;
+            return Ok(false);
+        }
+        let _ = point;
+        Ok(self.edit(hit, place, head))
+    }
+
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn update_live(&mut self) -> anyhow::Result<(bool, Option<Vec3>)> {
+        let Some(live) = &mut self.live else {
+            return Ok((false, None));
+        };
+        let dirty = live.poll()?;
+        if dirty {
+            self.mesh_cache = Default::default();
+        }
+        Ok((dirty, live.take_spawn()))
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
@@ -277,6 +322,10 @@ impl Arena {
     }
 
     pub(crate) fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &self.live {
+            return live.voxel(p);
+        }
         #[cfg(feature = "horizon-mesh-probe")]
         if self.stream.as_ref().is_none_or(|stream| stream.contains(p))
             && let Some(&after) = self.anvil_edits.get(&p)
@@ -575,6 +624,10 @@ impl Arena {
     }
 
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        #[cfg(feature = "horizon-live-solo")]
+        if self.live.is_some() {
+            return false; // never apply an offline write to the real world mode
+        }
         #[cfg(feature = "horizon-mesh-probe")]
         if self.anvil.is_some() {
             return self.edit_anvil(hit, place, head);
@@ -795,6 +848,8 @@ pub(crate) struct Player {
     foot_level: i32,
     #[cfg(feature = "horizon-mesh-probe")]
     shown_rise: f32,
+    #[cfg(feature = "horizon-live-solo")]
+    live_spawn_y: f32,
 }
 
 impl Player {
@@ -814,6 +869,18 @@ impl Player {
             self.foot_level = 0;
             self.shown_rise = 0.;
         }
+    }
+
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn align_live(&mut self, eye: Vec3, forward: Vec3, spawn: Vec3) {
+        self.align(eye, forward);
+        self.offset += spawn;
+        self.live_spawn_y = spawn.y;
+    }
+
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn live_feet(&self, head: Vec3) -> Vec3 {
+        head.with_y(self.live_spawn_y + self.foot_level as f32 * BLOCK * 0.5)
     }
 
     pub(crate) fn tick(

@@ -30,7 +30,19 @@ cd "$root"
 args=()
 manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
-if [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
+  : "${XR_DEBUG_KEYSTORE:?Standalone solo requires the existing Android test keystore}"
+  [[ -f $XR_DEBUG_KEYSTORE ]] || { echo "Existing solo test keystore not found" >&2; exit 1; }
+  args+=(--manifest-path "$root/../xr-solo/Cargo.toml")
+  manifest="$work/AndroidManifest.xml"
+  sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
+      -e 's/Horizon XR Probe/Horizon Solo (dev)/' \
+      -e 's/versionCode="1"/versionCode="45"/' \
+      -e 's/versionName="0.1.0"/versionName="0.30.0-dev"/' \
+      -e '/android.hardware.vr.headtracking/s/android:required="true"/android:required="false"/' \
+      "$root/android/AndroidManifest.xml" > "$manifest"
+  apk=horizon-xr-solo-dev.apk
+elif [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-mesh-probe)
   if [[ ${XR_STARTUP_DIAGNOSTICS:-0} == 1 ]]; then
     args+=(--features horizon-startup-diagnostics)

@@ -221,6 +221,17 @@ pub(crate) fn inventory_save_fault(app: &AndroidApp) {
     });
 }
 
+#[cfg(feature = "horizon-live-solo")]
+pub(crate) fn solo_launch_fault(app: &AndroidApp) {
+    toast(app, |french| {
+        if french {
+            "Solo Horizon : ressources et copie du monde requises"
+        } else {
+            "Horizon solo: prepared resources and world copy required"
+        }
+    });
+}
+
 pub(crate) fn xr_launch_fault(app: &AndroidApp, code: &'static str) {
     toast(app, move |french| match (french, code) {
         (true, "XR00") => "XR00 · L’activité VR ne répond pas",

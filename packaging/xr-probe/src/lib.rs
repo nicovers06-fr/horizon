@@ -128,18 +128,35 @@ pub fn check_solo_wire() -> Result<()> {
     solo_view::check()
 }
 
+#[cfg(feature = "horizon-live-solo")]
+mod live_solo;
+
 /// Distinguish an ordinary preview from a private playable copy at launch.
 #[cfg(feature = "horizon-mesh-probe")]
 pub enum LaunchPreview {
     ReadOnly(std::path::PathBuf),
     Editable(std::path::PathBuf),
+    #[cfg(feature = "horizon-live-solo")]
+    Solo(horizon_game::SoloPaths),
 }
 
 #[cfg(feature = "horizon-mesh-probe")]
 impl LaunchPreview {
+    pub(crate) fn is_live(&self) -> bool {
+        #[cfg(feature = "horizon-live-solo")]
+        return matches!(self, Self::Solo(_));
+        #[cfg(not(feature = "horizon-live-solo"))]
+        false
+    }
+
     pub(crate) fn load(self, scene: &mut world::Arena) -> Result<bool> {
         match self {
             Self::ReadOnly(path) => scene.load_preview(&path),
+            #[cfg(feature = "horizon-live-solo")]
+            Self::Solo(paths) => {
+                scene.live = Some(live_solo::LiveScene::new(paths)?);
+                Ok(true)
+            }
             Self::Editable(path) => {
                 scene.load_anvil_copy(&path)?;
                 Ok(true)
@@ -359,6 +376,10 @@ fn run_traced(
     let demo_path = save.clone();
     #[cfg(feature = "horizon-mesh-probe")]
     let (save, preview_fault) = match preview {
+        Some(map) if map.is_live() => {
+            map.load(&mut arena)?;
+            (None, false)
+        }
         Some(map) => match map.load(&mut arena) {
             Ok(true) => {
                 info(format_args!("Horizon region scene loaded"));
@@ -409,11 +430,15 @@ fn run_traced(
     #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
     let mut pause_hint = "Y POUR REPRENDRE";
     #[cfg(feature = "horizon-mesh-probe")]
-    let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
-        Ok(sample) => Some(sample),
-        Err(error) => {
-            info(format_args!("Bundled terrain rejected: {error:#}"));
-            None
+    let mut sample = if arena.is_live() {
+        None
+    } else {
+        match world::SampleSwitch::with_storage(demo_path.as_deref()) {
+            Ok(sample) => Some(sample),
+            Err(error) => {
+                info(format_args!("Bundled terrain rejected: {error:#}"));
+                None
+            }
         }
     };
     #[cfg(feature = "horizon-world-probe")]
@@ -647,11 +672,13 @@ fn run_traced(
             #[cfg(feature = "horizon-mesh-probe")]
             let paused = pause_anchor.is_some();
             #[cfg(feature = "horizon-mesh-probe")]
-            let menu_changed = inventory_edge.update(if focused && !paused && !pause_changed {
-                hands[0].inventory_button
-            } else {
-                None
-            });
+            let menu_changed = inventory_edge.update(
+                if focused && !paused && !pause_changed && !arena.is_live() {
+                    hands[0].inventory_button
+                } else {
+                    None
+                },
+            );
             #[cfg(feature = "horizon-mesh-probe")]
             if menu_changed {
                 let targets_bench = !inventory.open
@@ -713,6 +740,18 @@ fn run_traced(
                     }
                     recenter || switched
                 };
+                #[cfg(feature = "horizon-live-solo")]
+                {
+                    let (dirty, spawn) = arena.update_live()?;
+                    if let Some(spawn) = spawn {
+                        player.align_live(midpoint, forward, spawn);
+                    }
+                    if dirty {
+                        pass.set_world_mesh(&arena.mesh());
+                    }
+                }
+                #[cfg(feature = "horizon-live-solo")]
+                let recenter = recenter && !arena.is_live();
                 let axes = [hands[0].axis, hands[1].axis];
                 #[cfg(feature = "horizon-mesh-probe")]
                 let axes = if inventory.open || paused || pause_changed {
@@ -732,6 +771,14 @@ fn run_traced(
                 player.tick(&arena, midpoint, forward, axes, time.as_nanos(), recenter);
                 let tracking = player.transform();
                 let world_head = tracking.transform_point3(midpoint);
+                #[cfg(feature = "horizon-live-solo")]
+                if let Some(live) = &mut arena.live {
+                    live.move_player(
+                        player.live_feet(world_head),
+                        tracking.transform_vector3(forward),
+                    )?;
+                }
+
                 #[cfg(feature = "horizon-mesh-probe")]
                 if arena.update_stream(world_head) {
                     pass.set_world_mesh(&arena.mesh());
@@ -759,6 +806,9 @@ fn run_traced(
                         can_edit = false;
                     } else if pause_changed {
                         can_edit = false;
+                    } else if arena.is_live() {
+                        // This slice uses the real player's selected slot,
+                        // not the unrelated demo wrist inventory.
                     } else if inventory.open {
                         let wrist = hands[0].pose.and_then(|grip| {
                             inventory::Wrist::from_grip(tracking * math::pose(grip), world_head)
@@ -818,14 +868,30 @@ fn run_traced(
                             can_edit &= !shields_world;
                         }
                     }
-                    if let Some(block) = inventory.block() {
-                        arena.select_build_block(block);
-                    } else if hands[0].pressed {
-                        can_edit = false;
+                    if !arena.is_live() {
+                        if let Some(block) = inventory.block() {
+                            arena.select_build_block(block);
+                        } else if hands[0].pressed {
+                            can_edit = false;
+                        }
                     }
                     can_edit
                 };
                 let [place, remove] = player.edit_edges([hands[0].pressed, hands[1].pressed]);
+                #[cfg(feature = "horizon-mesh-probe")]
+                if can_edit
+                    && place != remove
+                    && let Some(ray) = aim
+                    && arena.edit_from_ray(
+                        ray.w_axis.truncate(),
+                        -ray.z_axis.truncate(),
+                        place,
+                        world_head,
+                    )?
+                {
+                    pass.set_world_mesh(&arena.mesh());
+                }
+                #[cfg(not(feature = "horizon-mesh-probe"))]
                 if can_edit
                     && place != remove
                     && let Some(h) = hit(&arena)
@@ -1467,13 +1533,33 @@ fn android_main(app: android_activity::AndroidApp) {
         xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
     };
     let mut destroyed = false;
-    #[cfg(feature = "horizon-chunk-probe")]
+    #[cfg(all(feature = "horizon-chunk-probe", not(feature = "horizon-live-solo")))]
     let save = app
         .internal_data_path()
         .map(|dir| dir.join("horizon-xr-world").join("region"));
-    #[cfg(feature = "horizon-mesh-probe")]
+    #[cfg(feature = "horizon-live-solo")]
+    let (save, preview, import_failed) = {
+        let paths = app
+            .internal_data_path()
+            .context("Android private storage unavailable")
+            .and_then(|root| {
+                let root = root.join("horizon-solo");
+                horizon_game::SoloPaths::existing(&root.join("resources"), &root, "fixture")
+                    .context("prepared solo resources and private save required")
+            });
+        match paths {
+            Ok(paths) => (None, Some(LaunchPreview::Solo(paths)), false),
+            Err(error) => {
+                log::error!("Horizon solo: {error:#}");
+                android_preview::solo_launch_fault(&app);
+                android_flat::finish(&app);
+                return;
+            }
+        }
+    };
+    #[cfg(all(feature = "horizon-mesh-probe", not(feature = "horizon-live-solo")))]
     let imported = android_preview::import(&app);
-    #[cfg(feature = "horizon-mesh-probe")]
+    #[cfg(all(feature = "horizon-mesh-probe", not(feature = "horizon-live-solo")))]
     let (preview, import_failed) = match imported.as_ref() {
         Ok(Some(archive)) if !archive.editable() => {
             android_preview::notice(&app, Some(archive));

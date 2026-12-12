@@ -114,12 +114,18 @@ pub(crate) fn run(
     preview: Option<crate::LaunchPreview>,
 ) -> Result<()> {
     let mut scene = Arena::default();
-    if let Some(path) = preview
-        && let Err(error) = path.load(&mut scene)
-    {
-        log::warn!("Horizon Android preview rejected: {error:#}");
+    if let Some(path) = preview {
+        if path.is_live() {
+            path.load(&mut scene)?;
+        } else if let Err(error) = path.load(&mut scene) {
+            log::warn!("Horizon Android preview rejected: {error:#}");
+        }
     }
-    let mut sample = SampleSwitch::with_storage(save.as_deref())?;
+    let mut sample = if scene.is_live() {
+        None
+    } else {
+        Some(SampleSwitch::with_storage(save.as_deref())?)
+    };
     let mut inventory = Inventory::with_storage(save.as_deref());
     if !scene.is_preview()
         && let Some(save) = save
@@ -238,8 +244,9 @@ pub(crate) fn run(
                                     }
                                 }
                             }
-                        } else if point.distance(layout.inventory_icon())
-                            <= layout.button_radius() * 1.15
+                        } else if !scene.is_live()
+                            && point.distance(layout.inventory_icon())
+                                <= layout.button_radius() * 1.15
                         {
                             if aimed_bench {
                                 inventory.open_table();
@@ -250,7 +257,8 @@ pub(crate) fn run(
                             player.pause();
                         } else {
                             let (origin, side) = layout.hotbar();
-                            if inside(point, origin, Vec2::new(9. * side, side)) {
+                            if !scene.is_live() && inside(point, origin, Vec2::new(9. * side, side))
+                            {
                                 inventory.press(((point.x - origin.x) / side) as usize);
                             } else {
                                 controls.down(layout, p.pointer_id(), point);
@@ -322,13 +330,24 @@ pub(crate) fn run(
         } else {
             controls.take_actions()
         };
-        let switched = sample.update(Some(false), &mut scene)
-            | (toggle && sample.update(Some(true), &mut scene));
-        let reset = home || switched;
+        let switched = sample.as_mut().is_some_and(|sample| {
+            sample.update(Some(false), &mut scene)
+                | (toggle && sample.update(Some(true), &mut scene))
+        });
+        let reset = (home || switched) && !scene.is_live();
         if reset {
             frames.clear();
         }
         let mut dirty = switched;
+        #[cfg(feature = "horizon-live-solo")]
+        {
+            let (changed, spawn) = scene.update_live()?;
+            dirty |= changed;
+            if let Some(spawn) = spawn {
+                player.align_live(Vec3::ZERO, Vec3::NEG_Z, spawn);
+            }
+        }
+
         if reset {
             yaw = 0.;
             pitch = -0.15;
@@ -351,20 +370,23 @@ pub(crate) fn run(
             );
         }
         let eye = player.transform().transform_point3(Vec3::ZERO);
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &mut scene.live {
+            live.move_player(player.live_feet(eye), forward)?;
+        }
+
         dirty |= scene.update_stream(eye);
         let block = inventory.block();
         if let Some(block) = block {
             scene.select_build_block(block);
         }
         let old_save_fault = scene.demo_save_fault();
-        let hit = (!inventory.open && !paused)
-            .then(|| scene.hit(eye, forward))
-            .flatten();
-        if place != remove
-            && (!place || block.is_some())
-            && let Some(hit) = hit
+        if !inventory.open
+            && !paused
+            && place != remove
+            && (!place || block.is_some() || scene.is_live())
         {
-            dirty |= scene.edit(hit, place, eye);
+            dirty |= scene.edit_from_ray(eye, forward, place, eye)?;
         }
         if scene.demo_save_fault() && (switched || !old_save_fault) {
             crate::android_preview::demo_save_fault(app);
@@ -399,7 +421,7 @@ pub(crate) fn run(
             &controls,
             (eye, forward),
             (target, log_axis, aimed_bench),
-            scene.is_preview(),
+            (scene.is_preview(), scene.is_live()),
             (&inventory, cursor, modal),
         )? {
             FrameOutcome::Presented if !paused && !inventory.open => {
@@ -494,7 +516,7 @@ impl Renderer {
         controls: &Controls,
         (eye, aim): (Vec3, Vec3),
         (target, log_axis, aimed_bench): (Option<Cube>, Option<usize>, bool),
-        preview: bool,
+        mode: (bool, bool),
         inventory: UiState<'_>,
     ) -> Result<FrameOutcome> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
@@ -533,7 +555,7 @@ impl Renderer {
             layout,
             controls,
             (target.is_some(), log_axis, aimed_bench),
-            preview,
+            mode,
             inventory,
         );
 
@@ -663,7 +685,7 @@ impl Hud {
         layout: &Layout,
         controls: &Controls,
         (target, log_axis, aimed_bench): (bool, Option<usize>, bool),
-        preview: bool,
+        (preview, live): (bool, bool),
         (inventory, cursor, pause_summary): UiState<'_>,
     ) -> u32 {
         const WHITE: [f32; 4] = [1., 1., 1., 0.93];
@@ -704,6 +726,9 @@ impl Hud {
         }
         let br = layout.button_radius();
         for (action, at) in layout.buttons {
+            if live && !matches!(action, Action::Place | Action::Break) {
+                continue;
+            }
             mesh.circle(at, br, PANEL);
             mesh.ring(
                 at,
@@ -746,18 +771,20 @@ impl Hud {
                 }
             }
         }
-        let (origin, side) = layout.hotbar();
-        for (i, &block) in inventory.hotbar.iter().enumerate() {
-            slot_art(
-                Vec2::ZERO,
-                block,
-                false,
-                i == inventory.active,
-                &mut |p, size, color| {
-                    let at = origin + Vec2::X * (i as f32 * side);
-                    mesh.rect(at + p * (side / 18.), size * (side / 18.), color);
-                },
-            );
+        if !live {
+            let (origin, side) = layout.hotbar();
+            for (i, &block) in inventory.hotbar.iter().enumerate() {
+                slot_art(
+                    Vec2::ZERO,
+                    block,
+                    false,
+                    i == inventory.active,
+                    &mut |p, size, color| {
+                        let at = origin + Vec2::X * (i as f32 * side);
+                        mesh.rect(at + p * (side / 18.), size * (side / 18.), color);
+                    },
+                );
+            }
         }
         let pause = layout.pause_icon();
         mesh.circle(pause, br, PANEL);
@@ -769,31 +796,33 @@ impl Hud {
                 WHITE,
             );
         }
-        let menu = layout.inventory_icon();
-        mesh.circle(menu, br, PANEL);
-        mesh.ring(menu, br, br * 0.042, WHITE);
-        for y in -1..=1 {
-            for x in -1..=1 {
+        if !live {
+            let menu = layout.inventory_icon();
+            mesh.circle(menu, br, PANEL);
+            mesh.ring(menu, br, br * 0.042, WHITE);
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    mesh.rect(
+                        menu + Vec2::new(x as f32, y as f32) * br * 0.32 - Vec2::splat(br * 0.105),
+                        Vec2::splat(br * 0.21),
+                        WHITE,
+                    );
+                }
+            }
+            if aimed_bench {
                 mesh.rect(
-                    menu + Vec2::new(x as f32, y as f32) * br * 0.32 - Vec2::splat(br * 0.105),
-                    Vec2::splat(br * 0.21),
-                    WHITE,
+                    menu + Vec2::new(-br * 0.82, br * 1.12),
+                    Vec2::new(br * 1.64, br * 0.42),
+                    PANEL,
+                );
+                crate::inventory_text::draw(
+                    "ETABLI",
+                    menu + Vec2::new(-br * 0.65, br * 1.19),
+                    br * 0.055,
+                    [1., 0.90, 0.54, 1.],
+                    &mut |p, size, color| mesh.rect(p, size, color),
                 );
             }
-        }
-        if aimed_bench {
-            mesh.rect(
-                menu + Vec2::new(-br * 0.82, br * 1.12),
-                Vec2::new(br * 1.64, br * 0.42),
-                PANEL,
-            );
-            crate::inventory_text::draw(
-                "ETABLI",
-                menu + Vec2::new(-br * 0.65, br * 1.19),
-                br * 0.055,
-                [1., 0.90, 0.54, 1.],
-                &mut |p, size, color| mesh.rect(p, size, color),
-            );
         }
         let center = layout.size * 0.5;
         let col = if target { [0.30, 1., 0.57, 1.] } else { WHITE };

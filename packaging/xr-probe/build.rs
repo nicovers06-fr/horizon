@@ -1,6 +1,7 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    println!(r#"cargo:rustc-check-cfg=cfg(feature, values("horizon-live-solo"))"#);
     println!("cargo:rerun-if-changed=src/cube.wgsl");
     #[cfg(feature = "horizon-terrain-probe")]
     terrain_abi();

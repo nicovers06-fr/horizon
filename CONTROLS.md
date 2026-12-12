@@ -60,4 +60,16 @@ Sur téléphone, **valider** signifie toucher l’élément. Sur les trois casqu
 - **Sur tous les supports** : sélectionne **Pierre** dans la barre ou le catalogue, vise un sol dégagé à distance du joueur et utilise **Poser**. Vise la pierre posée et utilise **Casser**. Seule la pierre ordinaire peut être posée ou cassée dans cette copie ; les gestes sont ceux du tableau. Les ZIP ordinaires restent en lecture seule et la source n’est pas modifiée.
 - Ce parcours est expérimental. La compilation ne remplace pas un essai d’import et de reprise sur chaque appareil.
 
+## Essai développeur avec le vrai moteur solo
+
+Cet essai distinct n'est pas la démo ci-dessus. Il utilise un petit monde
+créatif préparé et sa copie privée. **+ / −** sur téléphone et les gâchettes
+gauche / droite en VR envoient la pose / casse au serveur. Les joysticks
+gardent la visée et les déplacements habituels ; le bloc utilisé vient de
+la case déjà sélectionnée dans la sauvegarde. Le sac, la barre rapide, le
+changement de terrain et les commandes de recentrage de la démo ne
+s'appliquent pas à cet essai. La pause suspend la saisie, pas la simulation
+du serveur. Aucune validation sur téléphone ou casque n'est encore établie.
+Voir [le guide de l'essai](packaging/xr-solo/README.md).
+
 Pour modifier une commande, mets à jour ce fichier dans le même changement, y compris si seul le geste, le bouton d’un casque ou le comportement selon l’écran a changé.
