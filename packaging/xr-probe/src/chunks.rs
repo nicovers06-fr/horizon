@@ -33,12 +33,16 @@ type Sections = BTreeMap<i8, PalettedContainer>;
 pub(crate) struct Grid {
     chunks: HashMap<ChunkPos, Sections>,
     tags: [Tag; 4],
+    #[cfg(feature = "horizon-mesh-probe")]
+    wood: [Tag; 4],
 }
 
 impl Grid {
     pub(crate) fn new() -> Self {
         Self {
             chunks: HashMap::new(),
+            #[cfg(feature = "horizon-mesh-probe")]
+            wood: crate::preview_registry::WOOD.map(crate::preview_registry::wood_tag),
             tags: BLOCKS.map(|name| {
                 BlockState {
                     name: name.into(),
@@ -61,6 +65,12 @@ impl Grid {
             Some(1) => Some(0),
             Some(2) => Some(2),
             Some(3) => Some(3),
+            #[cfg(feature = "horizon-mesh-probe")]
+            None => self
+                .wood
+                .iter()
+                .position(|item| item == tag)
+                .map(|i| crate::preview_registry::WOOD[i]),
             _ => None,
         }
     }
@@ -69,10 +79,18 @@ impl Grid {
         let p = pos(p);
         let y = i8::try_from(p.section().y)?;
         let value = match value {
-            None => 0,
-            Some(0) => 1,
-            Some(2) => 2,
-            Some(3) => 3,
+            None => &self.tags[0],
+            Some(0) => &self.tags[1],
+            Some(2) => &self.tags[2],
+            Some(3) => &self.tags[3],
+            #[cfg(feature = "horizon-mesh-probe")]
+            Some(material) => {
+                &self.wood[crate::preview_registry::WOOD
+                    .iter()
+                    .position(|&id| id == material)
+                    .context("unsupported XR arena material")?]
+            }
+            #[cfg(not(feature = "horizon-mesh-probe"))]
             _ => anyhow::bail!("unsupported XR arena material"),
         };
         let sections = self.chunks.entry(p.chunk()).or_default();
@@ -82,7 +100,7 @@ impl Grid {
                 e.insert(PalettedContainer::uniform(self.tags[0].clone(), 4096, 4)?)
             }
         };
-        section.set(p.section_index(), self.tags[value].clone())?;
+        section.set(p.section_index(), value.clone())?;
         Ok(())
     }
 
@@ -150,10 +168,10 @@ impl Grid {
             let section = PalettedContainer::from_nbt(contents, 4096, 4)?;
             for i in 0..4096 {
                 let material = section.get(i)?;
-                ensure!(
-                    self.tags.contains(material),
-                    "unsupported block in XR arena save"
-                );
+                let supported = self.tags.contains(material);
+                #[cfg(feature = "horizon-mesh-probe")]
+                let supported = supported || self.wood.contains(material);
+                ensure!(supported, "unsupported block in XR arena save");
                 // The original floor is an invariant, even after reloading edited chunks.
                 if *y == -1 && i >> 8 == 15 {
                     let [x, z] = [

@@ -497,7 +497,7 @@ impl Arena {
             // against the same collision predicate; only queue accepted edits.
             let previous = self.voxel(p);
             #[cfg(feature = "horizon-mesh-probe")]
-            let material = self.build_block.material();
+            let material = self.build_block.material(hit.cell, p);
             #[cfg(not(feature = "horizon-mesh-probe"))]
             let material = 3;
             self.set(p, Some(material));
@@ -561,7 +561,7 @@ impl Arena {
         {
             return false;
         }
-        let after = place.then_some(self.build_block.material());
+        let after = place.then(|| self.build_block.material(hit.cell, target));
         let base = stream.get(target);
         if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
             return false;
@@ -902,7 +902,7 @@ mod tests {
                 false,
                 head
             ));
-            scene.select_build_block(Block::Grass);
+            scene.select_build_block(Block::OakPlanks);
             assert!(scene.edit(
                 Hit {
                     cell: [placed[0], -1, placed[2]],
@@ -919,7 +919,10 @@ mod tests {
         let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
         sample.update(Some(false), &mut scene);
         assert!(sample.update(Some(true), &mut scene));
-        assert_eq!(scene.voxel(placed), Some(0));
+        assert_eq!(
+            scene.voxel(placed),
+            Some(crate::preview_registry::OAK_PLANKS)
+        );
         assert_eq!(scene.voxel(removed), None);
         assert_eq!(scene.mesh(), mesh);
         assert_eq!(std::fs::read(sentinel).unwrap(), b"unchanged arena fixture");
@@ -1226,6 +1229,44 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn wood_placed_by_raycast_keeps_axis_and_planks_after_arena_reload() {
+        use crate::preview_registry::{LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
+        let root = demo_test_dir("arena-wood");
+        let center = Arena::center([2, 0, 0]);
+        {
+            let mut arena = Arena::default();
+            arena.load(root.clone()).unwrap();
+            arena.select_build_block(Block::OakLog);
+            let player = Vec3::new(-1.5, 0., 0.5);
+            for (origin, ray, cell, material) in [
+                (center + Vec3::Y * 2.0, Vec3::NEG_Y, [2, 0, 0], LOG_Y),
+                (center + Vec3::X * 1.8, Vec3::NEG_X, [3, 0, 0], LOG_X),
+                (center + Vec3::Z * 1.1, Vec3::NEG_Z, [2, 0, 1], LOG_Z),
+            ] {
+                let hit = arena.hit(origin, ray).unwrap();
+                assert_eq!(hit.prior, Some(cell));
+                assert!(arena.edit(hit, true, player));
+                assert_eq!(arena.voxel(cell), Some(material));
+            }
+            arena.select_build_block(Block::OakPlanks);
+            let hit = arena.hit(center + Vec3::Y * 2.0, Vec3::NEG_Y).unwrap();
+            assert!(arena.edit(hit, true, player));
+        }
+        let mut reloaded = Arena::default();
+        reloaded.load(root.clone()).unwrap();
+        for (cell, wood) in [
+            ([2, 0, 0], LOG_Y),
+            ([3, 0, 0], LOG_X),
+            ([2, 0, 1], LOG_Z),
+            ([2, 1, 0], OAK_PLANKS),
+        ] {
+            assert_eq!(reloaded.voxel(cell), Some(wood), "{cell:?}");
+        }
+        drop(reloaded);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[cfg(feature = "horizon-chunk-probe")]
     #[test]
     fn corrupt_region_leaves_the_temporary_arena_playable_and_original_bytes_untouched() {

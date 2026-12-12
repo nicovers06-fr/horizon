@@ -13,6 +13,7 @@ pub(crate) type Edits = BTreeMap<[i32; 3], Option<u16>>;
 pub(crate) const MAX_EDITS: usize = 8192;
 const V1: &[u8; 8] = b"HZDEMO01";
 const V2: &[u8; 8] = b"HZDEMO02";
+const V3: &[u8; 8] = b"HZDEMO03";
 const HEADER: usize = V1.len() + 4;
 // Keep the original file path; the header identifies its encoding.
 const RECORD: usize = 13;
@@ -47,7 +48,9 @@ impl Store {
     pub(crate) fn commit(&self, edits: &Edits) -> Result<()> {
         ensure!(edits.len() <= MAX_EDITS, "too many generated demo edits");
         let mut bytes = Vec::with_capacity(HEADER + edits.len() * RECORD);
-        bytes.extend_from_slice(V2);
+        use crate::preview_registry::{LOG_X, LOG_Y, LOG_Z, OAK_PLANKS, WOOD};
+        let uses_wood = edits.values().flatten().any(|id| WOOD.contains(id));
+        bytes.extend_from_slice(if uses_wood { V3 } else { V2 });
         bytes.extend_from_slice(&(edits.len() as u32).to_le_bytes());
         for (position, material) in edits {
             for axis in position {
@@ -58,6 +61,10 @@ impl Store {
                 Some(3) => 1,
                 Some(2) => 2,
                 Some(0) => 3,
+                Some(LOG_Y) => 4,
+                Some(LOG_X) => 5,
+                Some(LOG_Z) => 6,
+                Some(OAK_PLANKS) => 7,
                 _ => anyhow::bail!("unsupported generated demo edit material"),
             });
         }
@@ -68,10 +75,12 @@ impl Store {
 fn decode(bytes: &[u8]) -> Result<Edits> {
     ensure!(
         (HEADER..=MAX_SIZE).contains(&bytes.len())
-            && (bytes.starts_with(V1) || bytes.starts_with(V2)),
+            && (bytes.starts_with(V1) || bytes.starts_with(V2) || bytes.starts_with(V3)),
         "unknown or oversized generated demo save"
     );
-    let v2 = bytes.starts_with(V2);
+    use crate::preview_registry::{LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
+    let v3 = bytes.starts_with(V3);
+    let v2_or_later = v3 || bytes.starts_with(V2);
     let count = u32::from_le_bytes(bytes[8..HEADER].try_into()?) as usize;
     ensure!(
         count <= MAX_EDITS && bytes.len() == HEADER + count * RECORD,
@@ -91,8 +100,12 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
         let value = match row[12] {
             0 => None,
             1 => Some(3),
-            2 if v2 => Some(2),
-            3 if v2 => Some(0),
+            2 if v2_or_later => Some(2),
+            3 if v2_or_later => Some(0),
+            4 if v3 => Some(LOG_Y),
+            5 if v3 => Some(LOG_X),
+            6 if v3 => Some(LOG_Z),
+            7 if v3 => Some(OAK_PLANKS),
             _ => anyhow::bail!("unknown generated demo edit material"),
         };
         ensure!(

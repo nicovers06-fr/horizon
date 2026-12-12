@@ -167,7 +167,13 @@ fn column(
                     continue;
                 };
                 let model = crate::preview_models::cube(material);
-                let layer = if is_partial(material) { 3 } else { material };
+                let layer = if is_partial(material) {
+                    3
+                } else if material == crate::preview_registry::OAK_PLANKS {
+                    crate::preview_registry::PLANK_SPRITE
+                } else {
+                    material
+                };
                 let neighbor_is_partial = FACE_STEP
                     .into_iter()
                     .any(|[dx, dy, dz]| block([x + dx, y + dy, z + dz]).is_some_and(is_partial));
@@ -304,6 +310,16 @@ mod tests {
             .collect();
         assert_eq!(seam.len(), 2);
         assert!(seam.iter().flat_map(|q| q.iter()).all(|v| v.pos[1] >= 0.5));
+    }
+
+    #[test]
+    fn planks_use_their_own_texture_on_all_six_faces() {
+        use crate::preview_registry::{OAK_PLANKS, PLANK_SPRITE};
+        let mesh = column(0..=0, 0..=0, 0..=0, 1., &|p| {
+            (p == [0, 0, 0]).then_some(OAK_PLANKS)
+        });
+        assert_eq!(mesh.len(), 36);
+        assert!(mesh.iter().all(|v| v.layer == OPAQUE_LAYER | PLANK_SPRITE));
     }
 
     #[test]

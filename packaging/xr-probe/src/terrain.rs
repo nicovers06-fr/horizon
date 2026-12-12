@@ -10,7 +10,7 @@ const WIDTH: u32 = 16;
 #[cfg(not(feature = "horizon-mesh-probe"))]
 const LAYERS: u32 = 4;
 #[cfg(feature = "horizon-mesh-probe")]
-const LAYERS: u32 = 6;
+const LAYERS: u32 = 7;
 const LABEL: &str = "Horizon XR terrain";
 pub(crate) const SKY: [f32; 4] = [0.20, 0.43, 0.67, 1.0];
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -309,6 +309,15 @@ fn sprites() -> Vec<u8> {
                         [163 + rings, 105 + rings, 55 + rings / 2]
                     }
 
+                    6 => {
+                        let course = y / 4;
+                        if y % 4 == 0 || (x + course * 5) % 16 == 0 {
+                            [102, 74, 44]
+                        } else {
+                            let grain = ((x * 3 + course * 11) % 13) as i32;
+                            [178 + grain, 133 + grain, 82 + grain]
+                        }
+                    }
                     _ => [123, 140, 159],
                 };
                 out.extend(base.map(|v| (v + speck).clamp(0, 255) as u8));

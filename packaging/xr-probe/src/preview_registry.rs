@@ -17,6 +17,29 @@ pub(crate) const LOG_X: u16 = 5;
 pub(crate) const LOG_Z: u16 = 6;
 pub(crate) const BARK: u16 = 4;
 pub(crate) const RINGS: u16 = 5;
+pub(crate) const OAK_PLANKS: u16 = 7;
+pub(crate) const PLANK_SPRITE: u16 = 6;
+pub(crate) const WOOD: [u16; 4] = [LOG_Y, LOG_X, LOG_Z, OAK_PLANKS];
+
+pub(crate) fn wood_tag(material: u16) -> Tag {
+    let (name, axis) = match material {
+        LOG_Y => ("minecraft:oak_log", Some("y")),
+        LOG_X => ("minecraft:oak_log", Some("x")),
+        LOG_Z => ("minecraft:oak_log", Some("z")),
+        OAK_PLANKS => ("minecraft:oak_planks", None),
+        _ => unreachable!("only declared wood materials have tags"),
+    };
+    let descriptor = BlockState {
+        name: name.into(),
+        properties: axis
+            .into_iter()
+            .map(|axis| ("axis".into(), axis.into()))
+            .collect(),
+    };
+    let registry = registry();
+    let id = registry.resolve(&descriptor).expect("known XR wood state");
+    registry.state(id).expect("resolved XR wood state").to_nbt()
+}
 
 pub(crate) fn registry() -> &'static BlockRegistry {
     static REGISTRY: OnceLock<BlockRegistry> = OnceLock::new();
@@ -74,6 +97,8 @@ pub(crate) fn registry() -> &'static BlockRegistry {
                 ],
             );
         }
+        // Append new registry entries; prior preview state IDs stay stable.
+        state("minecraft:oak_planks", &[]);
         BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(DATA_VERSION)),
             ("states", Tag::List(states)),
@@ -115,6 +140,7 @@ pub(crate) fn material(id: BlockStateId) -> Option<u16> {
         "minecraft:grass_block" => Some(0),
         "minecraft:dirt" | "minecraft:coarse_dirt" => Some(2),
         "minecraft:stone" | "minecraft:cobblestone" | "minecraft:bedrock" => Some(3),
+        "minecraft:oak_planks" => Some(OAK_PLANKS),
         "minecraft:oak_log" => match state.properties.get("axis").map(String::as_str) {
             Some("x") => Some(LOG_X),
             Some("y") => Some(LOG_Y),

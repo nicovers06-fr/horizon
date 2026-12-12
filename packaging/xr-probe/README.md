@@ -587,3 +587,12 @@ own kit is on the cursor, it returns to its reserved slot; a catalogue
 copy that was never deposited is not saved. A locked or corrupt kit is
 not overwritten. Arena terrain, generated-world edits and imported maps
 keep their existing storage paths and formats.
+
+### 0.22.0: Oak logs and planks
+
+The creative catalogue adds oak logs and oak planks, searchable in French
+(`buche`, `planche`, `chene`) or English. Logs follow the clicked face:
+vertical against a top or bottom, horizontal against a side. The palette uses
+canonical oak log states and the oak planks block without bundling game assets.
+Both editable scenes save the wood; the inventory and terrain readers still
+accept older save versions. The existing generator and input are unchanged.

@@ -40,7 +40,13 @@ const TABS: [(Tab, usize, u32, bool, &str); 3] = [
 const FIELD: Vec2 = Vec2::new(82., 6.);
 const FIELD_SIZE: Vec2 = Vec2::new(80., 9.);
 const SIDE: f32 = 18.;
-const CATALOG: [Block; 3] = [Block::Stone, Block::Dirt, Block::Grass];
+const CATALOG: [Block; 5] = [
+    Block::Stone,
+    Block::Dirt,
+    Block::Grass,
+    Block::OakLog,
+    Block::OakPlanks,
+];
 
 #[derive(Default)]
 pub(crate) struct Edge(bool);
@@ -238,6 +244,8 @@ impl Inventory {
                     Block::Stone => ["stone", "pierre", "minecraft:stone"],
                     Block::Dirt => ["dirt", "terre", "minecraft:dirt"],
                     Block::Grass => ["grass block", "bloc herbe", "minecraft:grass_block"],
+                    Block::OakLog => ["oak log", "buche de chene", "minecraft:oak_log"],
+                    Block::OakPlanks => ["oak planks", "planches de chene", "minecraft:oak_planks"],
                 };
                 [english, french, id]
                     .iter()
@@ -586,6 +594,26 @@ fn item(at: Vec2, size: f32, block: Block, emit: &mut impl FnMut(Vec2, Vec2, [f3
     let [r, g, b, a] = block.color();
     emit(at, Vec2::splat(size), [r * 0.56, g * 0.56, b * 0.56, a]);
     emit(at, Vec2::new(size, size * 0.29), [r, g, b, a]);
+    if block == Block::OakLog {
+        emit(
+            at + Vec2::new(0.20, 0.12) * size,
+            Vec2::new(0.59, 0.30) * size,
+            [0.95, 0.72, 0.41, 1.],
+        );
+        emit(
+            at + Vec2::new(0.35, 0.21) * size,
+            Vec2::new(0.29, 0.12) * size,
+            [0.54, 0.35, 0.18, 1.],
+        );
+    } else if block == Block::OakPlanks {
+        for y in [0.34, 0.60, 0.86] {
+            emit(
+                at + Vec2::Y * size * y,
+                Vec2::new(size, size * 0.075),
+                [0.42, 0.28, 0.14, 1.],
+            );
+        }
+    }
     if block == Block::Grass {
         let [r, g, b, a] = Block::Dirt.color();
         emit(
@@ -825,6 +853,48 @@ mod tests {
         assert!(i.failed);
         assert_eq!(i.hotbar[8], None);
         assert_eq!(std::fs::read(file).unwrap(), previous);
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_kit_upgrades_and_wood_reloads_after_catalogue_search() {
+        let root = kit_test_dir("wood");
+        let regions = root.join("region");
+        let dir = root.join("player-kit");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = [0; 45];
+        old[..8].copy_from_slice(b"HZKIT001");
+        old[8] = 5;
+        old[14] = 1; // Stone in hotbar slot 5.
+        old[18] = 3; // Grass in storage slot 0.
+        let file = dir.join("inventory.bin");
+        std::fs::write(&file, old).unwrap();
+        {
+            let mut i = Inventory::with_storage(Some(&regions));
+            assert_eq!(i.active, 5);
+            assert_eq!(i.hotbar[5], Some(Block::Stone));
+            assert_eq!(i.storage[0], Some(Block::Grass));
+            i.toggle();
+            i.press(TAB_SEARCH);
+            i.press(QUERY_FIELD);
+            for key in b"chene" {
+                i.press(KEY_FIRST + KEYS.iter().position(|c| c == key).unwrap());
+            }
+            i.press(KEY_DONE);
+            assert_eq!(i.catalogue(0), Some(Block::OakLog));
+            assert_eq!(i.catalogue(1), Some(Block::OakPlanks));
+            assert_eq!(i.catalogue(2), None);
+            i.press(layout::DISPLAY);
+            i.press(6);
+            i.press(layout::DISPLAY + 1);
+            i.press(7);
+        }
+        let i = Inventory::with_storage(Some(&regions));
+        assert_eq!(i.active, 5);
+        assert_eq!(i.hotbar[6], Some(Block::OakLog));
+        assert_eq!(i.hotbar[7], Some(Block::OakPlanks));
+        assert!(std::fs::read(file).unwrap().starts_with(b"HZKIT002"));
         drop(i);
         std::fs::remove_dir_all(root).unwrap();
     }
