@@ -22,6 +22,9 @@
   <a href="https://discord.gg/playhorizon"><b>Discord</b></a>
 </p>
 
+**Prototype XR autonome :** [commandes Android, Quest, PICO et Steam Frame](CONTROLS.md).
+
+
 <p align="center">
   <img src="docs/media/readme/hero-lookout.webp" alt="A player's view from a wooden lookout over a village: a friend in diamond armour sneaks at the edge while a creeper flashes white behind her, another friend rides a horse between the houses below, and forest, snowy peaks and the sea run to the horizon" width="100%">
 </p>

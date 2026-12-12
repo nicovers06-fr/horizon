@@ -18,6 +18,8 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Controllers:** draw controls with registering helpers (`ui::button`, `settings_shell::foot_button`), never paint-only `graphics_style::button` or `screen_draw::button`; register the whole screen (partial registration ends crosshair).
 - **HDR passes:** passes reading, filtering, or redrawing the world image (upscaling, AA, sharpening, frame gen, post, captures) must follow [docs/hdr-passes.md](docs/hdr-passes.md).
 
+- **XR and touch controls:** when an input, gesture, button label, context, or support status changes for the standalone port, update [CONTROLS.md](CONTROLS.md) in the same commit/PR. Give the default mapping for each affected platform and distinguish implemented bindings from physical validation. Check the guide against the implementation when reviewing control changes.
+
 ## Workflow
 
 - **Check for duplicate work first:** inspect linked PRs, run `gh pr list --state open --search "<issue number, function or file name>"`, then `/claim`.

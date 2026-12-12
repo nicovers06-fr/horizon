@@ -4,6 +4,7 @@ on:
   push:
     branches: [feat/native-vr-bootstrap]
     paths:
+      - CONTROLS.md
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl
@@ -19,6 +20,7 @@ on:
       - .github/workflows/xr-probe.yml
   pull_request:
     paths:
+      - CONTROLS.md
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
       - crates/horizon-client-render/src/terrain.wgsl

@@ -25,6 +25,8 @@ Ne pas choisir le mode Android ni Proton.
 
 ## Parcours court (cinq minutes)
 
+Toutes les commandes : [CONTROLS.md](../../CONTROLS.md). Dans l’archive, le fichier se trouve à côté de ce guide.
+
 | Action | Résultat à observer |
 | --- | --- |
 | Lancer le jeu | Terrain visible dans les deux yeux, sans écran de chargement bloqué. |

@@ -8,6 +8,8 @@ individual trigger (or the simple-controller Select button) to change that
 marker's colour; press both to recentre the cube horizontally. A runtime
 recenter is applied when its announced reference-space change takes effect.
 
+For the playable mesh preview, see the [current controls for each platform](../../CONTROLS.md). The initial diagnostic cube described above has different controls.
+
 ## Build and validate
 
 Rust 1.95.0 is sufficient for this isolated package. It does not set the

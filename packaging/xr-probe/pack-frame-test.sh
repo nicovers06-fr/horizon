@@ -36,14 +36,17 @@ trap 'rm -rf -- "$work"; rm -f -- "$temporary"' EXIT
 pack="$work/horizon-steam-frame"
 mkdir -p "$pack/LICENSES"
 install -m 755 -- "$binary" "$pack/horizon-xr-mesh-arm64"
-install -m 644 -- "$root/steam-frame-test.md" "$pack/LISEZ-MOI.md"
+sed 's@](../../CONTROLS.md)@](CONTROLS.md)@g' "$root/steam-frame-test.md" > "$pack/LISEZ-MOI.md"
+# Keep links navigable after extracting the archive outside the checkout.
+sed "s@](packaging/xr-probe/@](https://github.com/nicovers06-fr/horizon/blob/$revision/packaging/xr-probe/@g" \
+  "$repo_root/CONTROLS.md" > "$pack/CONTROLS.md"
 install -m 644 -- "$repo_root/LICENSE" "$repo_root/THIRD_PARTY_NOTICES.md" "$pack/"
 install -m 644 -- "$repo_root/LICENSES/"*.txt "$pack/LICENSES/"
 printf 'Revision: %s\nArchitecture: Linux AArch64\nHighest imported GLIBC symbol: %s\nSource: https://github.com/nicovers06-fr/horizon/tree/%s\n' \
   "$revision" "$glibc" "$revision" > "$pack/BUILD.txt"
 (
   cd "$pack"
-  sha256sum horizon-xr-mesh-arm64 BUILD.txt LISEZ-MOI.md LICENSE THIRD_PARTY_NOTICES.md LICENSES/*.txt > SHA256SUMS.txt
+  sha256sum horizon-xr-mesh-arm64 BUILD.txt LISEZ-MOI.md CONTROLS.md LICENSE THIRD_PARTY_NOTICES.md LICENSES/*.txt > SHA256SUMS.txt
 )
 tar -C "$work" -czf "$temporary" horizon-steam-frame
 mv -f -- "$temporary" "$archive"
