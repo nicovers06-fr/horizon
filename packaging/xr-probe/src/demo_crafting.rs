@@ -2,6 +2,7 @@
 use crate::build_palette::Block;
 
 pub(crate) const INPUT: usize = 100;
+pub(crate) const BENCH_INPUT: usize = 110;
 pub(crate) const RESULT: usize = 200;
 pub(crate) const CAPACITY: u8 = 64;
 
@@ -19,7 +20,7 @@ impl Stack {
 
 /// Shapeless oak planks: one occupied cell with an oak log. A stack of logs
 /// in that cell can produce multiple crafts, one log per result pickup.
-pub(crate) fn oak_planks(grid: &[Option<Stack>; 4]) -> Option<(usize, Stack)> {
+pub(crate) fn oak_planks(grid: &[Option<Stack>]) -> Option<(usize, Stack)> {
     let mut occupied = grid
         .iter()
         .enumerate()
@@ -32,4 +33,24 @@ pub(crate) fn oak_planks(grid: &[Option<Stack>; 4]) -> Option<(usize, Stack)> {
             count: 4,
         },
     ))
+}
+
+/// Match the 2×2 square at any valid offset in the personal or table grid.
+pub(crate) fn workbench(grid: &[Option<Stack>], width: usize) -> Option<([usize; 4], Stack)> {
+    if grid.iter().flatten().count() != 4 {
+        return None;
+    }
+    for y in 0..width - 1 {
+        for x in 0..width - 1 {
+            let at = y * width + x;
+            let cells = [at, at + 1, at + width, at + width + 1];
+            if cells
+                .iter()
+                .all(|&i| grid[i].is_some_and(|s| s.block == Block::OakPlanks))
+            {
+                return Some((cells, Stack::one(Block::CraftingTable)));
+            }
+        }
+    }
+    None
 }

@@ -150,6 +150,22 @@ impl Cache {
     }
 }
 
+fn face_layer(material: u16, side: [i32; 3]) -> u16 {
+    use crate::preview_registry::{
+        CRAFTING_TABLE, OAK_PLANKS, PLANK_SPRITE, TABLE_SIDE, TABLE_TOP,
+    };
+    match material {
+        CRAFTING_TABLE => match side[1] {
+            1 => TABLE_TOP,
+            -1 => PLANK_SPRITE,
+            _ => TABLE_SIDE,
+        },
+        OAK_PLANKS => PLANK_SPRITE,
+        material if crate::preview_shapes::is_partial(material) => 3,
+        _ => material,
+    }
+}
+
 fn column(
     xs: std::ops::RangeInclusive<i32>,
     ys: std::ops::RangeInclusive<i32>,
@@ -167,13 +183,6 @@ fn column(
                     continue;
                 };
                 let model = crate::preview_models::cube(material);
-                let layer = if is_partial(material) {
-                    3
-                } else if material == crate::preview_registry::OAK_PLANKS {
-                    crate::preview_registry::PLANK_SPRITE
-                } else {
-                    material
-                };
                 let neighbor_is_partial = FACE_STEP
                     .into_iter()
                     .any(|[dx, dy, dz]| block([x + dx, y + dy, z + dz]).is_some_and(is_partial));
@@ -191,10 +200,13 @@ fn column(
                         for (index, (face, [dx, dy, dz])) in faces.iter().zip(FACE_STEP).enumerate()
                         {
                             if !solid([sub[0] + dx, sub[1] + dy, sub[2] + dz], block) {
-                                let (uv, layer) = model.map_or((face.uv, layer), |cube| {
-                                    let (source, layer) = &cube[index];
-                                    (face.positions.map(|p| sample_uv(source, p)), *layer)
-                                });
+                                let (uv, layer) = model.map_or(
+                                    (face.uv, face_layer(material, [dx, dy, dz])),
+                                    |cube| {
+                                        let (source, layer) = &cube[index];
+                                        (face.positions.map(|p| sample_uv(source, p)), *layer)
+                                    },
+                                );
                                 emit(&mut out, face, uv, base, scale, layer);
                             }
                         }
@@ -203,7 +215,7 @@ fn column(
                     for (index, [dx, dy, dz]) in FACE_STEP.into_iter().enumerate() {
                         if block([x + dx, y + dy, z + dz]).is_none() {
                             let (face, layer) = model.map_or_else(
-                                || (&unit_faces()[index], layer),
+                                || (&unit_faces()[index], face_layer(material, [dx, dy, dz])),
                                 |cube| (&cube[index].0, cube[index].1),
                             );
                             emit(&mut out, face, face.uv, base, scale, layer);

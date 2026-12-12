@@ -4,7 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
     build_palette::Block,
-    demo_crafting::{CAPACITY, INPUT, RESULT, Stack, oak_planks},
+    demo_crafting::{BENCH_INPUT, CAPACITY, INPUT, RESULT, Stack, oak_planks, workbench},
     inventory_save::{Snapshot, Store},
 };
 use anyhow::Context;
@@ -13,7 +13,8 @@ use anyhow::Context;
 mod layout;
 const BODY: Vec2 = Vec2::new(layout::WIDTH, layout::HEIGHT);
 pub(crate) const PANEL_ORIGIN: Vec2 = Vec2::new(0., -layout::TAB_ROW_DEPTH);
-pub(crate) const SIZE: Vec2 = Vec2::new(layout::WIDTH, layout::HEIGHT + 2. * layout::TAB_ROW_DEPTH);
+pub(crate) const SIZE: Vec2 = Vec2::new(layout::WIDTH, 194.);
+const TABLE_BODY: Vec2 = Vec2::new(176., 166.);
 pub(crate) const CLOSE: usize = 999;
 pub(crate) const ICON: usize = 1000;
 const TAB_BLOCKS: usize = 1001;
@@ -69,6 +70,8 @@ pub(crate) struct Inventory {
     held: Option<Stack>,
     storage: [Option<Stack>; 27],
     craft: [Option<Stack>; 4],
+    bench: [Option<Stack>; 9],
+    table_open: bool,
     tab: Tab,
     query: String,
     keyboard: bool,
@@ -96,6 +99,8 @@ impl Default for Inventory {
             held: None,
             storage: [None; 27],
             craft: [None; 4],
+            bench: [None; 9],
+            table_open: false,
             tab: Tab::default(),
             query: String::new(),
             keyboard: false,
@@ -119,6 +124,7 @@ impl Inventory {
                     inventory.hotbar = snapshot.hotbar;
                     inventory.storage = snapshot.storage;
                     inventory.craft = snapshot.craft;
+                    inventory.bench = snapshot.bench;
                     inventory.active = snapshot.active;
                 }
             }
@@ -142,6 +148,7 @@ impl Inventory {
             hotbar: self.hotbar,
             storage: self.storage,
             craft: self.craft,
+            bench: self.bench,
             active: self.active,
         };
         // A genuine item temporarily held on the cursor belongs to its
@@ -153,7 +160,11 @@ impl Inventory {
             } else if slot < 36 {
                 &mut snap.storage[slot - 9]
             } else {
-                &mut snap.craft[slot - INPUT]
+                if slot < BENCH_INPUT {
+                    &mut snap.craft[slot - INPUT]
+                } else {
+                    &mut snap.bench[slot - BENCH_INPUT]
+                }
             };
             if at.is_none() {
                 *at = Some(block);
@@ -168,6 +179,7 @@ impl Inventory {
             self.hotbar,
             self.storage,
             self.craft,
+            self.bench,
             self.active,
             self.held,
             self.source,
@@ -195,12 +207,14 @@ impl Inventory {
         if self.failed
             && (prior.hotbar != next.hotbar
                 || prior.storage != next.storage
-                || prior.craft != next.craft)
+                || prior.craft != next.craft
+                || prior.bench != next.bench)
         {
             (
                 self.hotbar,
                 self.storage,
                 self.craft,
+                self.bench,
                 self.active,
                 self.held,
                 self.source,
@@ -225,6 +239,7 @@ impl Inventory {
         if self.open {
             self.return_held();
             self.keyboard = false;
+            self.table_open = false;
         }
         self.open = !self.open;
     }
@@ -234,8 +249,10 @@ impl Inventory {
             &mut self.hotbar[slot]
         } else if slot < 36 {
             &mut self.storage[slot - 9]
-        } else {
+        } else if slot < BENCH_INPUT {
             &mut self.craft[slot - INPUT]
+        } else {
+            &mut self.bench[slot - BENCH_INPUT]
         }
     }
 
@@ -261,6 +278,9 @@ impl Inventory {
                     Block::Grass => ["grass block", "bloc herbe", "minecraft:grass_block"],
                     Block::OakLog => ["oak log", "buche de chene", "minecraft:oak_log"],
                     Block::OakPlanks => ["oak planks", "planches de chene", "minecraft:oak_planks"],
+                    Block::CraftingTable => {
+                        ["crafting table", "etabli", "minecraft:crafting_table"]
+                    }
                 };
                 [english, french, id]
                     .iter()
@@ -269,8 +289,22 @@ impl Inventory {
             .nth(index)
     }
 
+    pub(crate) fn open_table(&mut self) {
+        if self.open {
+            return;
+        }
+        self.open = true;
+        self.table_open = true;
+        self.keyboard = false;
+    }
+
     pub(crate) fn drop_slot(&self, slot: usize) -> bool {
-        slot < 9 || (self.tab == Tab::Player && (slot < 36 || (INPUT..INPUT + 4).contains(&slot)))
+        if self.table_open {
+            slot < 36 || (BENCH_INPUT..BENCH_INPUT + 9).contains(&slot)
+        } else {
+            slot < 9
+                || (self.tab == Tab::Player && (slot < 36 || (INPUT..INPUT + 4).contains(&slot)))
+        }
     }
 
     #[cfg(target_os = "android")]
@@ -293,7 +327,9 @@ impl Inventory {
             }
             return;
         }
-        if let Some(&(tab, ..)) = TABS.iter().find(|(_, id, ..)| *id == slot) {
+        if !self.table_open
+            && let Some(&(tab, ..)) = TABS.iter().find(|(_, id, ..)| *id == slot)
+        {
             if self.tab != tab {
                 self.keyboard = false;
                 self.tab = tab;
@@ -316,13 +352,36 @@ impl Inventory {
                     self.query.push(char::from(key));
                 }
             }
-            TRASH if self.tab == Tab::Player => {
+            TRASH if !self.table_open && self.tab == Tab::Player => {
                 self.held = None;
                 self.source = None;
             }
-            RESULT if self.tab == Tab::Player => self.craft_result(),
+            RESULT if self.table_open || self.tab == Tab::Player => self.craft_result(),
             _ if self.drop_slot(slot) => {
                 let current = *self.item_mut(slot);
+                if (INPUT..BENCH_INPUT + 9).contains(&slot)
+                    && self.source != Some(slot)
+                    && let Some(held) = self.held
+                    && current.is_none_or(|stack| stack.block == held.block)
+                {
+                    let count = current.map_or(0, |stack| stack.count);
+                    if count == CAPACITY {
+                        return;
+                    }
+                    *self.item_mut(slot) = Some(Stack {
+                        count: count + 1,
+                        ..held
+                    });
+                    self.held = (held.count > 1).then_some(Stack {
+                        count: held.count - 1,
+                        ..held
+                    });
+                    if self.held.is_none() {
+                        self.source = None;
+                    }
+                    return;
+                }
+
                 if let Some(held) = self.held {
                     if let Some(current) = current
                         && current.block == held.block
@@ -379,21 +438,35 @@ impl Inventory {
         if self.held.is_some() {
             return;
         }
-        let Some((index, output)) = oak_planks(&self.craft) else {
+        let Some((ingredient_slots, output)) = self.recipe() else {
             return;
         };
-        // Reserve storage before consuming ingredients. Both changes are saved
-        // in one transaction, even if the player stops while holding output.
         let Some(origin) = (0..36).find(|&slot| self.item_mut(slot).is_none()) else {
             return;
         };
-        let ingredient = self.craft[index].expect("matched recipe ingredient");
-        self.craft[index] = (ingredient.count > 1).then_some(Stack {
-            count: ingredient.count - 1,
-            ..ingredient
-        });
+        for slot in ingredient_slots.into_iter().flatten() {
+            let at = self.item_mut(slot);
+            let ingredient = at.expect("matched recipe ingredient");
+            *at = (ingredient.count > 1).then_some(Stack {
+                count: ingredient.count - 1,
+                ..ingredient
+            });
+        }
         self.held = Some(output);
         self.source = Some(origin);
+    }
+
+    fn recipe(&self) -> Option<([Option<usize>; 4], Stack)> {
+        let (grid, width, offset): (&[Option<Stack>], _, _) = if self.table_open {
+            (&self.bench, 3, BENCH_INPUT)
+        } else {
+            (&self.craft, 2, INPUT)
+        };
+        if let Some((slot, output)) = oak_planks(grid) {
+            return Some(([Some(slot + offset), None, None, None], output));
+        }
+        let (slots, output) = workbench(grid, width)?;
+        Some((slots.map(|slot| Some(slot + offset)), output))
     }
 
     pub(crate) fn at(&self, uv: Vec2) -> Option<usize> {
@@ -402,6 +475,12 @@ impl Inventory {
         }
         if inside(uv, Vec2::new(173., 4.), Vec2::new(18., 15.)) {
             return Some(CLOSE);
+        }
+        if self.table_open {
+            return (0..36)
+                .chain(BENCH_INPUT..BENCH_INPUT + 9)
+                .chain([RESULT])
+                .find(|&slot| inside(uv, table_slot_min(slot), Vec2::splat(SIDE)));
         }
         for &(_, slot, col, top, _) in &TABS {
             if inside(uv, tab_at(col, top), Vec2::new(26., 28.)) {
@@ -443,6 +522,10 @@ impl Inventory {
         emit: &mut impl FnMut(Vec2, Vec2, [f32; 4]),
     ) {
         if !self.open {
+            return;
+        }
+        if self.table_open {
+            self.table_panel(hover, cursor, emit);
             return;
         }
         let text = crate::inventory_text::draw;
@@ -532,7 +615,7 @@ impl Inventory {
                 );
             }
             text(">", Vec2::new(137., 32.), 2., ink, emit);
-            let result = oak_planks(&self.craft).map(|(_, output)| output);
+            let result = self.recipe().map(|(_, output)| output);
             slot_art(
                 craft_slot_min(RESULT),
                 result,
@@ -605,6 +688,71 @@ impl Inventory {
             );
         }
     }
+
+    fn table_panel(
+        &self,
+        hover: Option<usize>,
+        cursor: Option<Vec2>,
+        emit: &mut impl FnMut(Vec2, Vec2, [f32; 4]),
+    ) {
+        let text = crate::inventory_text::draw;
+        let ink = [0.19, 0.19, 0.20, 1.];
+        emit(Vec2::ZERO, TABLE_BODY, [0.26, 0.26, 0.27, 1.]);
+        emit(
+            Vec2::splat(2.),
+            TABLE_BODY - Vec2::splat(4.),
+            [0.80, 0.80, 0.80, 1.],
+        );
+        text("ETABLI", Vec2::new(28., 6.), 1.5, ink, emit);
+        text(">", Vec2::new(98., 39.), 2.5, ink, emit);
+        text("INVENTAIRE", Vec2::new(8., 73.), 1., ink, emit);
+        for slot in (0..36).chain(BENCH_INPUT..BENCH_INPUT + 9).chain([RESULT]) {
+            let stack = match slot {
+                0..9 => self.hotbar[slot],
+                9..36 => self.storage[slot - 9],
+                BENCH_INPUT..=118 => self.bench[slot - BENCH_INPUT],
+                _ => self.recipe().map(|(_, output)| output),
+            };
+            slot_art(
+                table_slot_min(slot),
+                stack,
+                hover == Some(slot),
+                slot == self.active || (slot == RESULT && stack.is_some()),
+                emit,
+            );
+        }
+        // Keep the close hit region in the same position in both modes.
+        emit(
+            Vec2::new(176., 4.),
+            Vec2::splat(13.),
+            [0.45, 0.27, 0.27, 1.],
+        );
+        text("X", Vec2::new(180., 7.), 1.5, [1.; 4], emit);
+        if self.failed {
+            text(
+                "SAUV OFF",
+                Vec2::new(8., 162.),
+                0.7,
+                [0.61, 0.05, 0.05, 1.],
+                emit,
+            );
+        }
+        if let Some(cursor) = cursor {
+            if let Some(stack) = self.held {
+                item(
+                    (cursor + Vec2::new(5., -10.)).clamp(Vec2::ZERO, TABLE_BODY - Vec2::splat(12.)),
+                    12.,
+                    stack.block,
+                    emit,
+                );
+            }
+            emit(
+                cursor - Vec2::splat(1.5),
+                Vec2::splat(3.),
+                [1., 0.93, 0.36, 1.],
+            );
+        }
+    }
 }
 
 pub(crate) fn inside(point: Vec2, origin: Vec2, size: Vec2) -> bool {
@@ -637,6 +785,10 @@ fn keys() -> impl Iterator<Item = (usize, Vec2, Vec2, char)> {
             (ERASE, Vec2::new(139., 91.), size, '<'),
             (KEY_DONE, Vec2::new(157., 91.), size, '>'),
         ])
+}
+fn table_slot_min(slot: usize) -> Vec2 {
+    let (x, y) = layout::table_slot_position(slot).expect("known table slot");
+    Vec2::new(x - 1., y - 1.)
 }
 fn craft_slot_min(slot: usize) -> Vec2 {
     let (x, y) = layout::personal_craft_slot_position(slot).expect("known craft slot");
@@ -993,7 +1145,7 @@ mod tests {
         assert_eq!(i.active, 5);
         assert_eq!(i.hotbar[6], Some(Stack::one(Block::OakLog)));
         assert_eq!(i.hotbar[7], Some(Stack::one(Block::OakPlanks)));
-        assert!(std::fs::read(file).unwrap().starts_with(b"HZKIT003"));
+        assert!(std::fs::read(file).unwrap().starts_with(b"HZKIT004"));
         drop(i);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1074,6 +1226,55 @@ mod tests {
         i.press(RESULT);
         assert_eq!(i.craft[0], Some(Stack::one(Block::OakLog)));
         assert!(i.held.is_none());
+    }
+
+    #[test]
+    fn four_planks_split_into_crafting_cells_and_yield_a_persisted_table() {
+        let root = kit_test_dir("table");
+        let regions = root.join("region");
+        let mut i = Inventory::with_storage(Some(&regions));
+        i.toggle();
+        i.press(TAB_PLAYER);
+        i.craft[0] = Some(Stack::one(Block::OakLog));
+        i.press(RESULT);
+        assert_eq!(i.held.unwrap().count, 4);
+        for slot in INPUT..INPUT + 4 {
+            i.press(i.at(craft_slot_min(slot) + Vec2::splat(8.)).unwrap());
+        }
+        assert!(i.held.is_none());
+        assert_eq!(i.recipe().unwrap().1, Stack::one(Block::CraftingTable));
+        i.press(RESULT);
+        i.press(8);
+        i.press(CLOSE);
+        i.open_table();
+        for slot in BENCH_INPUT..BENCH_INPUT + 9 {
+            assert_eq!(i.at(table_slot_min(slot) + Vec2::splat(8.)), Some(slot));
+        }
+        i.press(CLOSE);
+        drop(i);
+        let i = Inventory::with_storage(Some(&regions));
+        assert_eq!(i.hotbar[8], Some(Stack::one(Block::CraftingTable)));
+        assert_eq!(i.craft, [None; 4]);
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workbench_uses_offset_square_and_keeps_its_grid_distinct() {
+        let mut i = Inventory::default();
+        i.open_table();
+        for slot in [4, 5, 7, 8] {
+            i.bench[slot] = Some(Stack::one(Block::OakPlanks));
+        }
+        i.bench[0] = Some(Stack::one(Block::Dirt));
+        assert!(i.recipe().is_none());
+        i.bench[0] = None;
+        assert_eq!(i.recipe().unwrap().1.block, Block::CraftingTable);
+        i.press(CLOSE);
+        i.toggle();
+        i.press(TAB_PLAYER);
+        assert!(i.recipe().is_none());
+        assert_eq!(i.bench[4], Some(Stack::one(Block::OakPlanks)));
     }
 
     #[test]

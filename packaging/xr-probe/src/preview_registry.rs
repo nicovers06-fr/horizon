@@ -19,7 +19,10 @@ pub(crate) const BARK: u16 = 4;
 pub(crate) const RINGS: u16 = 5;
 pub(crate) const OAK_PLANKS: u16 = 7;
 pub(crate) const PLANK_SPRITE: u16 = 6;
-pub(crate) const WOOD: [u16; 4] = [LOG_Y, LOG_X, LOG_Z, OAK_PLANKS];
+pub(crate) const CRAFTING_TABLE: u16 = 8;
+pub(crate) const TABLE_TOP: u16 = 7;
+pub(crate) const TABLE_SIDE: u16 = 8;
+pub(crate) const WOOD: [u16; 5] = [LOG_Y, LOG_X, LOG_Z, OAK_PLANKS, CRAFTING_TABLE];
 
 pub(crate) fn wood_tag(material: u16) -> Tag {
     let (name, axis) = match material {
@@ -27,6 +30,7 @@ pub(crate) fn wood_tag(material: u16) -> Tag {
         LOG_X => ("minecraft:oak_log", Some("x")),
         LOG_Z => ("minecraft:oak_log", Some("z")),
         OAK_PLANKS => ("minecraft:oak_planks", None),
+        CRAFTING_TABLE => ("minecraft:crafting_table", None),
         _ => unreachable!("only declared wood materials have tags"),
     };
     let descriptor = BlockState {
@@ -99,6 +103,7 @@ pub(crate) fn registry() -> &'static BlockRegistry {
         }
         // Append new registry entries; prior preview state IDs stay stable.
         state("minecraft:oak_planks", &[]);
+        state("minecraft:crafting_table", &[]);
         BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(DATA_VERSION)),
             ("states", Tag::List(states)),
@@ -141,6 +146,7 @@ pub(crate) fn material(id: BlockStateId) -> Option<u16> {
         "minecraft:dirt" | "minecraft:coarse_dirt" => Some(2),
         "minecraft:stone" | "minecraft:cobblestone" | "minecraft:bedrock" => Some(3),
         "minecraft:oak_planks" => Some(OAK_PLANKS),
+        "minecraft:crafting_table" => Some(CRAFTING_TABLE),
         "minecraft:oak_log" => match state.properties.get("axis").map(String::as_str) {
             Some("x") => Some(LOG_X),
             Some("y") => Some(LOG_Y),

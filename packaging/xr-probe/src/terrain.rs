@@ -10,7 +10,7 @@ const WIDTH: u32 = 16;
 #[cfg(not(feature = "horizon-mesh-probe"))]
 const LAYERS: u32 = 4;
 #[cfg(feature = "horizon-mesh-probe")]
-const LAYERS: u32 = 7;
+const LAYERS: u32 = 9;
 const LABEL: &str = "Horizon XR terrain";
 pub(crate) const SKY: [f32; 4] = [0.20, 0.43, 0.67, 1.0];
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -333,6 +333,32 @@ fn sprites() -> Vec<u8> {
                         } else {
                             let grain = ((x * 3 + course * 11) % 13) as i32;
                             [178 + grain, 133 + grain, 82 + grain]
+                        }
+                    }
+                    7 => {
+                        if x == 0
+                            || y == 0
+                            || x == 15
+                            || y == 15
+                            || x == 5
+                            || x == 10
+                            || y == 5
+                            || y == 10
+                        {
+                            [76, 44, 23]
+                        } else {
+                            [185, 132, 72]
+                        }
+                    }
+                    8 => {
+                        if x < 2 || x > 13 || y > 13 {
+                            [82, 50, 25]
+                        } else if y < 3 {
+                            [153, 87, 42]
+                        } else if (x + 2 * y).is_multiple_of(9) {
+                            [145, 118, 79]
+                        } else {
+                            [119, 80, 46]
                         }
                     }
                     _ => [123, 140, 159],

@@ -34,7 +34,7 @@ pub(crate) struct Grid {
     chunks: HashMap<ChunkPos, Sections>,
     tags: [Tag; 4],
     #[cfg(feature = "horizon-mesh-probe")]
-    wood: [Tag; 4],
+    wood: [Tag; crate::preview_registry::WOOD.len()],
 }
 
 impl Grid {

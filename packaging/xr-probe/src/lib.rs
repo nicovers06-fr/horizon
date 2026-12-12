@@ -417,7 +417,17 @@ pub fn run(
             });
             #[cfg(feature = "horizon-mesh-probe")]
             if menu_changed {
-                inventory.toggle();
+                let targets_bench = !inventory.open
+                    && hands[1]
+                        .aim
+                        .map(|pose| player.transform() * math::pose(pose))
+                        .and_then(|aim| arena.hit(aim.w_axis.truncate(), -aim.z_axis.truncate()))
+                        .is_some_and(|hit| arena.is_workbench(&hit));
+                if targets_bench {
+                    inventory.open_table();
+                } else {
+                    inventory.toggle();
+                }
                 pointer_edge.update(None);
                 block_edit_ready = false;
                 player.pause();

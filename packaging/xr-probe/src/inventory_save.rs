@@ -14,11 +14,13 @@ use std::{
 const V1: &[u8; 8] = b"HZKIT001";
 const V2: &[u8; 8] = b"HZKIT002";
 const V3: &[u8; 8] = b"HZKIT003";
+const V4: &[u8; 8] = b"HZKIT004";
 const FILE: &str = "inventory.bin";
 const TEMP: &str = "inventory.tmp";
 const HEADER: usize = V1.len() + 1;
 const OLD_SIZE: usize = HEADER + 9 + 27;
-const SIZE: usize = HEADER + 2 * (9 + 27 + 4);
+const V3_SIZE: usize = HEADER + 2 * (9 + 27 + 4);
+const SIZE: usize = V3_SIZE + 2 * 9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Snapshot {
@@ -26,6 +28,7 @@ pub(crate) struct Snapshot {
     pub(crate) storage: [Option<Stack>; 27],
     pub(crate) active: usize,
     pub(crate) craft: [Option<Stack>; 4],
+    pub(crate) bench: [Option<Stack>; 9],
 }
 
 pub(crate) struct Store {
@@ -53,14 +56,15 @@ impl Store {
     pub(crate) fn commit(&self, snapshot: Snapshot) -> Result<()> {
         ensure!(snapshot.active < 9, "invalid active hotbar slot");
         let mut bytes = [0; SIZE];
-        bytes[..V1.len()].copy_from_slice(V3);
+        bytes[..V1.len()].copy_from_slice(V4);
         bytes[V1.len()] = snapshot.active as u8;
         for (pair, slot) in bytes[HEADER..].chunks_exact_mut(2).zip(
             snapshot
                 .hotbar
                 .into_iter()
                 .chain(snapshot.storage)
-                .chain(snapshot.craft),
+                .chain(snapshot.craft)
+                .chain(snapshot.bench),
         ) {
             if let Some(stack) = slot {
                 ensure!(
@@ -73,6 +77,7 @@ impl Store {
                     Block::Grass => 3,
                     Block::OakLog => 4,
                     Block::OakPlanks => 5,
+                    Block::CraftingTable => 6,
                 };
                 pair[1] = stack.count;
             }
@@ -82,10 +87,13 @@ impl Store {
 }
 
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
+    let v4 = bytes.starts_with(V4);
     let v3 = bytes.starts_with(V3);
     let v2 = bytes.starts_with(V2);
     ensure!(
-        (v3 && bytes.len() == SIZE) || ((v2 || bytes.starts_with(V1)) && bytes.len() == OLD_SIZE),
+        (v4 && bytes.len() == SIZE)
+            || (v3 && bytes.len() == V3_SIZE)
+            || ((v2 || bytes.starts_with(V1)) && bytes.len() == OLD_SIZE),
         "unrecognised or truncated creative inventory"
     );
     let active = usize::from(bytes[V1.len()]);
@@ -94,25 +102,28 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
         hotbar: [None; 9],
         storage: [None; 27],
         craft: [None; 4],
+        bench: [None; 9],
         active,
     };
-    let stride = if v3 { 2 } else { 1 };
+    let stride = if v3 || v4 { 2 } else { 1 };
     for (out, pair) in snapshot
         .hotbar
         .iter_mut()
         .chain(snapshot.storage.iter_mut())
         .chain(snapshot.craft.iter_mut())
+        .chain(snapshot.bench.iter_mut())
         .zip(bytes[HEADER..].chunks_exact(stride))
     {
         let id = pair[0];
-        let count = if v3 { pair[1] } else { u8::from(id != 0) };
+        let count = if v3 || v4 { pair[1] } else { u8::from(id != 0) };
         let block = match id {
             0 if count == 0 => continue,
             1 => Block::Stone,
             2 => Block::Dirt,
             3 => Block::Grass,
-            4 if v2 || v3 => Block::OakLog,
-            5 if v2 || v3 => Block::OakPlanks,
+            4 if v2 || v3 || v4 => Block::OakLog,
+            5 if v2 || v3 || v4 => Block::OakPlanks,
+            6 if v4 => Block::CraftingTable,
             _ => anyhow::bail!("unknown creative inventory item"),
         };
         ensure!(
@@ -137,7 +148,7 @@ mod tests {
         assert_eq!(old.hotbar[0], Some(Stack::one(Block::OakLog)));
         assert_eq!(old.hotbar[1], Some(Stack::one(Block::OakPlanks)));
         assert_eq!(old.craft, [None; 4]);
-        let mut invalid = [0; SIZE];
+        let mut invalid = [0; V3_SIZE];
         invalid[..8].copy_from_slice(b"HZKIT003");
         invalid[9] = 5;
         invalid[10] = 65;

@@ -409,6 +409,11 @@ impl Arena {
         })
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn is_workbench(&self, hit: &Hit) -> bool {
+        self.voxel(hit.cell) == Some(crate::preview_registry::CRAFTING_TABLE)
+    }
+
     /// The log cue uses the same face as the edit, not a second projection.
     /// Keep a full outline over partial models where a full face could lie.
     #[cfg(feature = "horizon-mesh-probe")]
@@ -970,7 +975,7 @@ mod tests {
                 false,
                 head
             ));
-            scene.select_build_block(Block::OakPlanks);
+            scene.select_build_block(Block::CraftingTable);
             assert!(scene.edit(
                 Hit {
                     cell: [placed[0], -1, placed[2]],
@@ -989,8 +994,11 @@ mod tests {
         assert!(sample.update(Some(true), &mut scene));
         assert_eq!(
             scene.voxel(placed),
-            Some(crate::preview_registry::OAK_PLANKS)
+            Some(crate::preview_registry::CRAFTING_TABLE)
         );
+        let origin = Arena::center(placed) + Vec3::Y * 1.5;
+        let hit = scene.hit(origin, Vec3::NEG_Y).expect("station ray");
+        assert!(scene.is_workbench(&hit));
         assert_eq!(scene.voxel(removed), None);
         assert_eq!(scene.mesh(), mesh);
         assert_eq!(std::fs::read(sentinel).unwrap(), b"unchanged arena fixture");

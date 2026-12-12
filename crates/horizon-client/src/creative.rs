@@ -278,6 +278,10 @@ pub fn item_group_key(id: &str) -> Option<&'static str> {
 mod layout;
 
 impl Creative {
+    pub fn table_slot_position(slot: usize) -> Option<(f32, f32)> {
+        layout::table_slot_position(slot)
+    }
+
     pub fn personal_craft_slot_position(slot: usize) -> Option<(f32, f32)> {
         layout::personal_craft_slot_position(slot)
     }

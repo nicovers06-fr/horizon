@@ -105,6 +105,7 @@ pub(crate) fn run(
     let mut player = Player::default();
     let mut controls = Controls::default();
     let mut inventory_fault_reported = false;
+    let mut aimed_bench = false;
     let mut inv_pointer = None;
     let mut cursor = None;
     let mut renderer: Option<Renderer> = None;
@@ -144,6 +145,7 @@ pub(crate) fn run(
                     controls.clear();
                     inv_pointer = None;
                     cursor = None;
+                    aimed_bench = false;
                     player.pause();
                     last = Instant::now();
                 }
@@ -195,7 +197,11 @@ pub(crate) fn run(
                         } else if point.distance(layout.inventory_icon())
                             <= layout.button_radius() * 1.15
                         {
-                            inventory.press(ICON);
+                            if aimed_bench {
+                                inventory.open_table();
+                            } else {
+                                inventory.press(ICON);
+                            }
                             controls.clear();
                             player.pause();
                         } else {
@@ -312,6 +318,9 @@ pub(crate) fn run(
             crate::android_preview::demo_save_fault(app);
         }
         let target_hit = (!inventory.open).then(|| scene.hit(eye, forward)).flatten();
+        aimed_bench = target_hit
+            .as_ref()
+            .is_some_and(|hit| scene.is_workbench(hit));
         let log_axis = if block == Some(Block::OakLog) {
             target_hit
                 .as_ref()
@@ -334,7 +343,7 @@ pub(crate) fn run(
             &layout,
             &controls,
             (eye, forward),
-            (target, log_axis),
+            (target, log_axis, aimed_bench),
             scene.is_preview(),
             (&inventory, cursor),
         )? {
@@ -411,7 +420,7 @@ impl Renderer {
         layout: &Layout,
         controls: &Controls,
         (eye, aim): (Vec3, Vec3),
-        (target, log_axis): (Option<Cube>, Option<usize>),
+        (target, log_axis, aimed_bench): (Option<Cube>, Option<usize>, bool),
         preview: bool,
         inventory: (&Inventory, Option<Vec2>),
     ) -> Result<bool> {
@@ -446,7 +455,7 @@ impl Renderer {
             &self.queue,
             layout,
             controls,
-            (target.is_some(), log_axis),
+            (target.is_some(), log_axis, aimed_bench),
             preview,
             inventory,
         );
@@ -576,7 +585,7 @@ impl Hud {
         queue: &wgpu::Queue,
         layout: &Layout,
         controls: &Controls,
-        (target, log_axis): (bool, Option<usize>),
+        (target, log_axis, aimed_bench): (bool, Option<usize>, bool),
         preview: bool,
         (inventory, cursor): (&Inventory, Option<Vec2>),
     ) -> u32 {
@@ -675,6 +684,20 @@ impl Hud {
                     WHITE,
                 );
             }
+        }
+        if aimed_bench {
+            mesh.rect(
+                menu + Vec2::new(-br * 0.82, br * 1.12),
+                Vec2::new(br * 1.64, br * 0.42),
+                PANEL,
+            );
+            crate::inventory_text::draw(
+                "ETABLI",
+                menu + Vec2::new(-br * 0.65, br * 1.19),
+                br * 0.055,
+                [1., 0.90, 0.54, 1.],
+                &mut |p, size, color| mesh.rect(p, size, color),
+            );
         }
         let center = layout.size * 0.5;
         let col = if target { [0.30, 1., 0.57, 1.] } else { WHITE };

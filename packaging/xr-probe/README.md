@@ -615,3 +615,17 @@ the desktop personal-inventory coordinates, and output stacks can merge.
 Old single-item kits load as one per slot. The craft and storage contents
 are written as one private snapshot so a restart cannot duplicate a result.
 This is one built-in recipe in the creative demo, not the full recipe pack.
+
+### 0.24.0: Craft, place and use a crafting table
+
+In **Sac**, pick up four oak planks and tap each cell of the personal 2×2
+grid to deposit one per tap. Take the crafting table from the result slot
+and put it in the hotbar. Place the table, aim at it and open the inventory
+button (labelled **Établi** on phones) or press left **X** in VR. That opens
+a 3×3 table grid; aiming elsewhere still opens the ordinary inventory.
+
+The test build has two recipes: log to planks, and a 2×2 square of planks to
+table. Both work in the table when valid. Contents of the demo's shared
+table grid are carried between stations and saved without modifying old
+kit or world data. Full recipes and per-station world containers are out
+of scope for this build.

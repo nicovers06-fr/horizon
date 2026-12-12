@@ -7,11 +7,12 @@ pub(crate) enum Block {
     Grass,
     OakLog,
     OakPlanks,
+    CraftingTable,
 }
 
 impl Block {
     pub(crate) fn material(self, axis: usize) -> u16 {
-        use crate::preview_registry::{LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
+        use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
         match self {
             Self::Stone => 3,
             Self::Dirt => 2,
@@ -20,6 +21,7 @@ impl Block {
             Self::OakLog if axis == 2 => LOG_Z,
             Self::OakLog => LOG_Y,
             Self::OakPlanks => OAK_PLANKS,
+            Self::CraftingTable => CRAFTING_TABLE,
         }
     }
 
@@ -30,6 +32,7 @@ impl Block {
             Self::Grass => [0.35, 0.90, 0.41, 1.],
             Self::OakLog => [0.76, 0.52, 0.28, 1.],
             Self::OakPlanks => [0.86, 0.69, 0.45, 1.],
+            Self::CraftingTable => [0.74, 0.51, 0.25, 1.],
         }
     }
 }

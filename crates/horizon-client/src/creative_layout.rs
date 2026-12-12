@@ -54,3 +54,20 @@ pub fn personal_craft_slot_position(slot: usize) -> Option<(f32, f32)> {
         _ => None,
     }
 }
+
+/// CraftingMenu's table ingredients, result and player inventory.
+pub fn table_slot_position(slot: usize) -> Option<(f32, f32)> {
+    match slot {
+        0..9 => Some((8.0 + slot as f32 * 18.0, 142.0)),
+        9..36 => Some((
+            8.0 + ((slot - 9) % 9) as f32 * 18.0,
+            84.0 + ((slot - 9) / 9) as f32 * 18.0,
+        )),
+        110..119 => Some((
+            30.0 + ((slot - 110) % 3) as f32 * 18.0,
+            17.0 + ((slot - 110) / 3) as f32 * 18.0,
+        )),
+        200 => Some((124.0, 35.0)),
+        _ => None,
+    }
+}
