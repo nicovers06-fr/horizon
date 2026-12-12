@@ -205,6 +205,21 @@ pub(crate) fn inventory_save_fault(app: &AndroidApp) {
     });
 }
 
+pub(crate) fn xr_launch_fault(app: &AndroidApp, code: &'static str) {
+    toast(app, move |french| match (french, code) {
+        (true, "XR00") => "XR00 · L’activité VR ne répond pas",
+        (true, "XR01") => "XR01 · La session OpenXR ne démarre pas",
+        (true, "XR02") => "XR02 · Le casque n’affiche pas la scène",
+        (true, "XR03") => "XR03 · Position du casque non disponible",
+        (true, _) => "XR04 · Échec de démarrage OpenXR",
+        (false, "XR00") => "XR00 · The VR activity did not resume",
+        (false, "XR01") => "XR01 · The OpenXR session did not start",
+        (false, "XR02") => "XR02 · No visible frame requested by the headset",
+        (false, "XR03") => "XR03 · Headset tracking is not available",
+        (false, _) => "XR04 · OpenXR startup failed",
+    });
+}
+
 fn toast(app: &AndroidApp, message: impl FnOnce(bool) -> &'static str + Send + 'static) {
     let owned = app.clone();
     app.run_on_java_main_thread(Box::new(move || {

@@ -640,3 +640,16 @@ upper slab. Side placement uses the lower half in this prototype; combining
 two slabs in the same cell is not yet implemented. Inventory and terrain
 keep their existing saves. The probe still uses the creative placement
 rules and does not decrement the hotbar when placing blocks.
+
+### 0.25.1: Diagnose a headset stuck on the launch screen
+
+Android resumes the native activity before opening OpenXR. After creating the
+session and eye resources, the probe allows up to 30 seconds for its first
+stereo submission while the runtime returns control to the frame loop.
+If it fails, it reports XR00 (Android resume), XR01 (session readiness),
+XR02 (compositor visibility), XR03 (tracking/first frame), or XR04 (other
+OpenXR error), and closes the Android activity. The timeout does not
+interrupt a driver call that never returns. An already-running session
+can still pause and resume without triggering the startup timeout.
+
+This change leaves the Android phone path and save formats unchanged.

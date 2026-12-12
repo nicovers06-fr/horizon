@@ -113,6 +113,33 @@ pub fn check_preview_zip(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+// Allow cold runtime initialization, but don't leave the user watching the
+// system splash forever after the runtime returns without a usable frame.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Startup {
+    Session,
+    VisibleFrame,
+    Tracking,
+    Complete,
+}
+
+impl Startup {
+    fn check(self, elapsed: Duration) -> Result<()> {
+        if elapsed < FIRST_FRAME_TIMEOUT {
+            return Ok(());
+        }
+        let stage = match self {
+            Self::Session => "XR01: OpenXR session did not become ready",
+            Self::VisibleFrame => "XR02: OpenXR compositor did not request a visible frame",
+            Self::Tracking => "XR03: no valid stereo tracking or first frame",
+            Self::Complete => return Ok(()),
+        };
+        anyhow::bail!(stage);
+    }
+}
+
 /// Runs a native OpenXR session; the host checks its lifecycle between frames.
 pub fn run(
     platform: &Platform,
@@ -122,6 +149,9 @@ pub fn run(
     #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
 ) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
+    if stop() {
+        return Ok(());
+    }
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
     let available = entry
         .enumerate_extensions()
@@ -172,10 +202,11 @@ pub fn run(
         views.len() == 2,
         "expected exactly two primary stereo views"
     );
-    let graphics = Graphics::new(&instance, system)?;
+    let graphics = Graphics::new(&instance, system).context("initialize OpenXR Vulkan graphics")?;
     // SAFETY: Graphics selected this device/queue through OpenXR and outlives the session.
     let (session, mut wait, mut stream) =
-        unsafe { instance.create_session::<xr::Vulkan>(system, &graphics.binding()) }?;
+        unsafe { instance.create_session::<xr::Vulkan>(system, &graphics.binding()) }
+            .context("create OpenXR session")?;
     let local =
         session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
     let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
@@ -270,6 +301,8 @@ pub fn run(
     #[cfg(not(feature = "horizon-world-probe"))]
     let mut last_pressed = false;
     let mut frame_count: u64 = 0;
+    let first_frame = std::time::Instant::now();
+    let mut startup = Startup::Session;
     loop {
         while let Some(event) = instance.poll_event(&mut events)? {
             match event {
@@ -294,8 +327,13 @@ pub fn run(
                     }
                     match state {
                         xr::SessionState::READY if !running => {
-                            session.begin(STEREO)?;
+                            session
+                                .begin(STEREO)
+                                .context("begin OpenXR stereo session")?;
                             running = true;
+                            if startup != Startup::Complete {
+                                startup = Startup::VisibleFrame;
+                            }
                         }
                         xr::SessionState::STOPPING if running => {
                             session.end()?;
@@ -332,12 +370,15 @@ pub fn run(
                 "runtime did not stop the session after exit request"
             );
         }
+        if exit_requested.is_none() {
+            startup.check(first_frame.elapsed())?;
+        }
         if !running {
             std::thread::sleep(Duration::from_millis(32));
             continue;
         }
-        let state = wait.wait()?;
-        stream.begin()?;
+        let state = wait.wait().context("wait for OpenXR frame")?;
+        stream.begin().context("begin OpenXR frame")?;
         let time = state.predicted_display_time;
         if !state.should_render {
             #[cfg(feature = "horizon-mesh-probe")]
@@ -351,6 +392,9 @@ pub fn run(
             player.pause();
             stream.end(time, blend, &[])?;
             continue;
+        }
+        if startup != Startup::Complete {
+            startup = Startup::Tracking;
         }
         let rendered = (|| -> Result<Option<Vec<xr::View>>> {
             let (flags, eyes_now) = session.locate_views(STEREO, time, &local)?;
@@ -656,7 +700,10 @@ pub fn run(
                 let layer = xr::CompositionLayerProjection::new()
                     .space(&local)
                     .views(&layers);
-                stream.end(time, blend, &[&layer])?;
+                stream
+                    .end(time, blend, &[&layer])
+                    .context("submit OpenXR stereo frame")?;
+                startup = Startup::Complete;
                 frame_count += 1;
                 if frame_count == 1 || frame_count.is_multiple_of(900) {
                     info(format_args!("Stereo submissions: {frame_count}"));
@@ -1124,6 +1171,32 @@ fn android_main(app: android_activity::AndroidApp) {
             log::warn!("Horizon form-factor detection unavailable: {error:#}");
         }
     }
+    // NativeActivity starts this thread in onCreate, not onResume. Process
+    // Android lifecycle before talking to the immersive runtime; don't require
+    // a flat Android window or Android focus for a compositor-owned surface.
+    let mut resumed = false;
+    let resume_deadline = std::time::Instant::now() + FIRST_FRAME_TIMEOUT;
+    while !resumed && !destroyed {
+        let remaining = resume_deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            log::error!("XR00: Android activity did not resume");
+            #[cfg(feature = "horizon-mesh-probe")]
+            {
+                android_preview::xr_launch_fault(&app, "XR00");
+                android_flat::finish(&app);
+            }
+            return;
+        }
+        app.poll_events(Some(remaining), |event| match event {
+            PollEvent::Main(MainEvent::Resume { .. }) => resumed = true,
+            PollEvent::Main(MainEvent::Pause) => resumed = false,
+            PollEvent::Main(MainEvent::Destroy) => destroyed = true,
+            _ => {}
+        });
+    }
+    if destroyed {
+        return;
+    }
     let result = run(
         &platform,
         || {
@@ -1143,12 +1216,46 @@ fn android_main(app: android_activity::AndroidApp) {
     );
     if let Err(error) = result {
         log::error!("{error:#}");
+        #[cfg(feature = "horizon-mesh-probe")]
+        if !destroyed {
+            let code = match error.to_string().split(':').next() {
+                Some("XR01") => "XR01",
+                Some("XR02") => "XR02",
+                Some("XR03") => "XR03",
+                _ => "XR04",
+            };
+            android_preview::xr_launch_fault(&app, code);
+        }
+    }
+    // Returning from android_main alone can leave a blank native activity.
+    #[cfg(feature = "horizon-mesh-probe")]
+    if !destroyed {
+        android_flat::finish(&app);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_submitted_first_frame_disarms_the_startup_deadline() {
+        for (stage, code) in [
+            (Startup::Session, "XR01"),
+            (Startup::VisibleFrame, "XR02"),
+            (Startup::Tracking, "XR03"),
+        ] {
+            assert!(stage.check(Duration::from_secs(29)).is_ok());
+            assert!(
+                stage
+                    .check(Duration::from_secs(30))
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with(code)
+            );
+        }
+        assert!(Startup::Complete.check(Duration::from_secs(300)).is_ok());
+    }
 
     #[test]
     fn negotiated_format_prefers_srgb_and_rejects_noncolor_formats() {
