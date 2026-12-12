@@ -134,6 +134,8 @@ pub(crate) struct Pass<'a> {
     format: wgpu::TextureFormat,
     lines: WorldLines,
     copy: CopyPass<'a>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    inventory: crate::vr_inventory_render::Renderer,
     #[cfg(feature = "horizon-terrain-probe")]
     terrain: crate::terrain::Terrain,
 }
@@ -160,6 +162,8 @@ impl<'a> Pass<'a> {
         let lines = WorldLines::new(device, format);
         #[cfg(feature = "horizon-terrain-probe")]
         let terrain = crate::terrain::Terrain::new(device, &gpu.queue, format);
+        #[cfg(feature = "horizon-mesh-probe")]
+        let inventory = crate::vr_inventory_render::Renderer::new(device, format);
         if let Some(error) = pollster::block_on(checks.pop()) {
             anyhow::bail!("Horizon line pipeline: {error}");
         }
@@ -169,6 +173,8 @@ impl<'a> Pass<'a> {
             format,
             lines,
             copy: CopyPass::new(graphics)?,
+            #[cfg(feature = "horizon-mesh-probe")]
+            inventory,
             #[cfg(feature = "horizon-terrain-probe")]
             terrain,
         })
@@ -231,6 +237,10 @@ impl<'a> Pass<'a> {
         })
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "optional per-eye terrain and wrist panel context"
+    )]
     pub(crate) fn draw(
         &self,
         target: &Target<'_>,
@@ -239,6 +249,10 @@ impl<'a> Pass<'a> {
         cubes: &[Cube],
         eye_origin: Vec3,
         #[cfg(feature = "horizon-terrain-probe")] terrain_anchor: Option<Vec3>,
+        #[cfg(feature = "horizon-mesh-probe")] inventory: Option<(
+            &crate::inventory::VrPanel,
+            &crate::inventory::Inventory,
+        )>,
     ) -> Result<()> {
         ensure!(cubes.len() <= 6, "too many diagnostic cubes");
         let queue = &self.gpu.queue;
@@ -307,6 +321,16 @@ impl<'a> Pass<'a> {
                 self.terrain.draw(&mut pass);
             }
             self.lines.draw(&mut pass, line_count);
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        if let Some((panel, inventory)) = inventory {
+            self.inventory.encode(
+                &mut encoder,
+                queue,
+                &view,
+                (vp, eye_origin),
+                (panel, inventory),
+            );
         }
         encoder.transition_resources(
             std::iter::empty(),
@@ -684,6 +708,8 @@ mod gpu_test {
         check_eye_images(
             #[cfg(feature = "horizon-world-probe")]
             crate::world::Arena::default(),
+            #[cfg(feature = "horizon-mesh-probe")]
+            false,
         );
     }
 
@@ -695,10 +721,20 @@ mod gpu_test {
         let mut sample = crate::world::SampleSwitch::new().unwrap();
         sample.update(Some(false), &mut arena);
         assert!(sample.update(Some(true), &mut arena));
-        check_eye_images(arena);
+        check_eye_images(arena, false);
     }
 
-    fn check_eye_images(#[cfg(feature = "horizon-world-probe")] arena: crate::world::Arena) {
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    #[ignore = "requires a CPU Vulkan driver; run with --ignored and validation layers"]
+    fn renders_both_eyes_with_wrist_panel() {
+        check_eye_images(crate::world::Arena::default(), true);
+    }
+
+    fn check_eye_images(
+        #[cfg(feature = "horizon-world-probe")] arena: crate::world::Arena,
+        #[cfg(feature = "horizon-mesh-probe")] wrist_open: bool,
+    ) {
         let graphics = Graphics::software_test_device().unwrap();
         let pass = Pass::new(&graphics, vk::Format::R8G8B8A8_UNORM).unwrap();
         #[cfg(feature = "horizon-world-probe")]
@@ -759,6 +795,26 @@ mod gpu_test {
                 not(feature = "horizon-world-probe")
             ))]
             let anchor = Vec3::new(-0.26, -1.35, -4.8);
+            #[cfg(feature = "horizon-mesh-probe")]
+            let (inventory, panel) = {
+                use crate::inventory::{Inventory, VrPanel, Wrist};
+                let mut inventory = Inventory::default();
+                inventory.toggle();
+                let grip = Mat4::from_translation(shift + Vec3::new(0.39, -0.30, -0.91));
+                let wrist = Wrist::from_grip(grip, shift).unwrap();
+                (
+                    inventory,
+                    VrPanel {
+                        cursor: Some(glam::Vec2::new(25., 35.)),
+                        hover: Some(900),
+                        wrist,
+                        ray: Some((
+                            shift + Vec3::new(0.1, -0.30, -0.48),
+                            wrist.point(glam::Vec2::new(25., 35.)),
+                        )),
+                    },
+                )
+            };
             pass.draw(
                 &target,
                 dst.as_raw(),
@@ -767,6 +823,8 @@ mod gpu_test {
                 eye_origin,
                 #[cfg(feature = "horizon-terrain-probe")]
                 Some(anchor + shift),
+                #[cfg(feature = "horizon-mesh-probe")]
+                wrist_open.then_some((&panel, &inventory)),
             )
             .unwrap();
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -797,6 +855,15 @@ mod gpu_test {
                 .unwrap();
             rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
             let bytes = slice.get_mapped_range().unwrap();
+            #[cfg(feature = "horizon-mesh-probe")]
+            if wrist_open {
+                let panel_pixels = bytes.chunks_exact(4).filter(|c| c[..3] == [204; 3]).count();
+                assert!(
+                    panel_pixels > 30,
+                    "wrist panel must be composited in each eye"
+                );
+            }
+
             #[cfg(feature = "horizon-terrain-probe")]
             {
                 let greens = bytes

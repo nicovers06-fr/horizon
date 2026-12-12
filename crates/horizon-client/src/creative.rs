@@ -274,9 +274,12 @@ pub fn item_group_key(id: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+#[path = "creative_layout.rs"]
+mod layout;
+
 impl Creative {
-    pub const WIDTH: f32 = 195.0;
-    pub const HEIGHT: f32 = 136.0;
+    pub const WIDTH: f32 = layout::WIDTH;
+    pub const HEIGHT: f32 = layout::HEIGHT;
     /// How far a tab row reaches outside the window, above or below it.
     pub const TAB_ROW_DEPTH: f32 = 28.0;
     pub const TRASH_POSITION: (f32, f32) = (173.0, 112.0);
@@ -307,7 +310,7 @@ impl Creative {
     }
     /// Game slot id of an item tab's first display slot (ItemPickerMenu's
     /// `CustomCreativeSlot`s, 9 by 5); its hotbar row keeps ids 0..9.
-    pub const DISPLAY: usize = 900;
+    pub const DISPLAY: usize = layout::DISPLAY;
 
     /// Visible slots of an item tab (game slot ids).
     pub fn tab_slots() -> impl Iterator<Item = usize> {
@@ -316,14 +319,7 @@ impl Creative {
 
     /// ItemPickerMenu's slot positions.
     pub fn tab_slot_position(slot: usize) -> Option<(f32, f32)> {
-        match slot {
-            0..9 => Some((9.0 + slot as f32 * 18.0, 112.0)),
-            _ if (Self::DISPLAY..Self::DISPLAY + 45).contains(&slot) => {
-                let i = slot - Self::DISPLAY;
-                Some((9.0 + (i % 9) as f32 * 18.0, 18.0 + (i / 9) as f32 * 18.0))
-            }
-            _ => None,
-        }
+        layout::tab_slot_position(slot)
     }
     /// The scrollbar track (insideScrollbar), relative to the screen origin.
     pub const SCROLL_X: f32 = 175.0;

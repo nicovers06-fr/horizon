@@ -15,10 +15,10 @@ use jni::{
 };
 
 use crate::{
-    build_palette::{Block, Palette},
     flat_controls::{Action, Controls, Layout},
     flat_surface::android_surface_target,
     interop::WorldLines,
+    inventory::{ICON, Inventory, inside, slot_art},
     terrain::{DEPTH, SKY, Terrain, reverse},
     vulkan::Cube,
     world::{Arena, ORIGIN, Player, SampleSwitch},
@@ -102,7 +102,9 @@ pub(crate) fn run(
     }
     let mut player = Player::default();
     let mut controls = Controls::default();
-    let mut palette = Palette::default();
+    let mut inventory = Inventory::default();
+    let mut inv_pointer = None;
+    let mut cursor = None;
     let mut renderer: Option<Renderer> = None;
     let mut has_window = false;
     let mut focused = false;
@@ -138,6 +140,8 @@ pub(crate) fn run(
                 }
                 if !has_window || !focused || !resumed {
                     controls.clear();
+                    inv_pointer = None;
+                    cursor = None;
                     player.pause();
                     last = Instant::now();
                 }
@@ -173,17 +177,70 @@ pub(crate) fn run(
                 match event.action() {
                     MotionAction::Down | MotionAction::PointerDown => {
                         let p = event.pointer_at_index(event.pointer_index());
-                        controls.down(layout, p.pointer_id(), Vec2::new(p.x(), p.y()));
+                        let point = Vec2::new(p.x(), p.y());
+                        if inventory.open {
+                            if inv_pointer.is_none() {
+                                let (origin, scale) = layout.panel();
+                                let uv = (point - origin) / scale;
+                                cursor = Some(uv);
+                                if let Some(slot) = inventory.at(uv) {
+                                    inventory.press(slot);
+                                    if inventory.open {
+                                        inv_pointer = Some((p.pointer_id(), slot));
+                                    }
+                                }
+                            }
+                        } else if point.distance(layout.inventory_icon())
+                            <= layout.button_radius() * 1.15
+                        {
+                            inventory.press(ICON);
+                            controls.clear();
+                            player.pause();
+                        } else {
+                            let (origin, side) = layout.hotbar();
+                            if inside(point, origin, Vec2::new(9. * side, side)) {
+                                inventory.press(((point.x - origin.x) / side) as usize);
+                            } else {
+                                controls.down(layout, p.pointer_id(), point);
+                            }
+                        }
                     }
                     MotionAction::Up | MotionAction::PointerUp => {
-                        controls.up(event.pointer_at_index(event.pointer_index()).pointer_id());
+                        let p = event.pointer_at_index(event.pointer_index());
+                        if let Some((id, first)) = inv_pointer
+                            && id == p.pointer_id()
+                        {
+                            let (origin, scale) = layout.panel();
+                            let uv = (Vec2::new(p.x(), p.y()) - origin) / scale;
+                            if let Some(slot) = inventory.at(uv)
+                                && slot < 9
+                                && slot != first
+                            {
+                                inventory.press(slot);
+                            }
+                            inv_pointer = None;
+                            cursor = None;
+                        }
+                        controls.up(p.pointer_id());
                     }
                     MotionAction::Move => {
                         for p in event.pointers() {
-                            controls.motion(layout, p.pointer_id(), Vec2::new(p.x(), p.y()));
+                            let point = Vec2::new(p.x(), p.y());
+                            if inventory.open {
+                                if inv_pointer.is_some_and(|(id, _)| id == p.pointer_id()) {
+                                    let (origin, scale) = layout.panel();
+                                    cursor = Some((point - origin) / scale);
+                                }
+                            } else {
+                                controls.motion(layout, p.pointer_id(), point);
+                            }
                         }
                     }
-                    MotionAction::Cancel => controls.clear(),
+                    MotionAction::Cancel => {
+                        controls.clear();
+                        inv_pointer = None;
+                        cursor = None;
+                    }
                     _ => return InputStatus::Unhandled,
                 }
                 InputStatus::Handled
@@ -202,7 +259,11 @@ pub(crate) fn run(
         let now = Instant::now();
         let delta = now.duration_since(last).as_secs_f32().min(0.04);
         last = now;
-        let [place, remove, toggle, home] = controls.take_actions();
+        let [place, remove, toggle, home] = if inventory.open {
+            [false; 4]
+        } else {
+            controls.take_actions()
+        };
         let switched = sample.update(Some(false), &mut scene)
             | (toggle && sample.update(Some(true), &mut scene));
         let reset = home || switched;
@@ -228,14 +289,14 @@ pub(crate) fn run(
         );
         let eye = player.transform().transform_point3(Vec3::ZERO);
         dirty |= scene.update_stream(eye);
-        if let Some(slot) = controls.take_slot() {
-            palette.select(slot);
+        let block = inventory.block();
+        if let Some(block) = block {
+            scene.select_build_block(block);
         }
-        let block = palette.selected();
-        scene.select_build_block(block);
         let old_save_fault = scene.demo_save_fault();
-        let hit = scene.hit(eye, forward);
+        let hit = (!inventory.open).then(|| scene.hit(eye, forward)).flatten();
         if place != remove
+            && (!place || block.is_some())
             && let Some(hit) = hit
         {
             dirty |= scene.edit(hit, place, eye);
@@ -243,9 +304,13 @@ pub(crate) fn run(
         if scene.demo_save_fault() && (switched || !old_save_fault) {
             crate::android_preview::demo_save_fault(app);
         }
-        let target = scene
-            .hit(eye, forward)
-            .and_then(|hit| scene.highlight(hit.cell));
+        let target = if inventory.open {
+            None
+        } else {
+            scene
+                .hit(eye, forward)
+                .and_then(|hit| scene.highlight(hit.cell))
+        };
         if dirty {
             r.terrain.replace_mesh(&r.device, &scene.mesh());
         }
@@ -255,7 +320,7 @@ pub(crate) fn run(
             (eye, forward),
             target,
             scene.is_preview(),
-            block,
+            (&inventory, cursor),
         )? {
             renderer = None;
         }
@@ -332,7 +397,7 @@ impl Renderer {
         (eye, aim): (Vec3, Vec3),
         target: Option<Cube>,
         preview: bool,
-        block: Block,
+        inventory: (&Inventory, Option<Vec2>),
     ) -> Result<bool> {
         let (w, h) = (layout.size.x as u32, layout.size.y as u32);
         if (w, h) != (self.config.width, self.config.height) {
@@ -367,7 +432,7 @@ impl Renderer {
             controls,
             target.is_some(),
             preview,
-            block,
+            inventory,
         );
 
         let view = frame.texture.create_view(&Default::default());
@@ -483,7 +548,7 @@ impl Hud {
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Android touch HUD vertices"),
-            size: 64 * 1024,
+            size: 128 * 1024,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -497,15 +562,27 @@ impl Hud {
         controls: &Controls,
         target: bool,
         preview: bool,
-        selected: Block,
+        (inventory, cursor): (&Inventory, Option<Vec2>),
     ) -> u32 {
         const WHITE: [f32; 4] = [1., 1., 1., 0.93];
         const PANEL: [f32; 4] = [0.015, 0.023, 0.04, 0.72];
         let r = layout.radius;
         let mut mesh = Overlay {
             size: layout.size,
-            verts: Vec::with_capacity(2048),
+            verts: Vec::with_capacity(2400),
         };
+        if inventory.open {
+            mesh.rect(Vec2::ZERO, layout.size, [0.02, 0.02, 0.02, 0.55]);
+            let (origin, scale) = layout.panel();
+            let cursor = cursor.filter(|&uv| inside(uv, Vec2::ZERO, crate::inventory::SIZE));
+            inventory.panel(
+                cursor.and_then(|uv| inventory.at(uv)),
+                cursor,
+                &mut |at, size, color| mesh.rect(origin + at * scale, size * scale, color),
+            );
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&mesh.verts));
+            return mesh.verts.len() as u32;
+        }
         for (center, offset) in controls.visible_sticks() {
             mesh.circle(center, r, [0.09, 0.15, 0.12, 0.40]);
             mesh.ring(center, r, r / 30., [0.96, 0.93, 0.86, 0.60]);
@@ -557,41 +634,29 @@ impl Hud {
                 }
             }
         }
-        for (material, at) in Block::ALL.into_iter().zip(layout.palette) {
-            let active = material == selected;
-            mesh.circle(at, br, PANEL);
-            mesh.ring(
-                at,
-                br,
-                br * if active { 0.105 } else { 0.042 },
-                if active { [1., 0.91, 0.48, 1.] } else { WHITE },
+        let (origin, side) = layout.hotbar();
+        for (i, &block) in inventory.hotbar.iter().enumerate() {
+            slot_art(
+                Vec2::ZERO,
+                block,
+                false,
+                i == inventory.active,
+                &mut |p, size, color| {
+                    let at = origin + Vec2::X * (i as f32 * side);
+                    mesh.rect(at + p * (side / 18.), size * (side / 18.), color);
+                },
             );
-            let point = |x, y| at + Vec2::new(x, y) * br;
-            let [top, right, base, left, mid, front_left, front_right] = [
-                point(0., -0.55),
-                point(0.47, -0.28),
-                point(0., 0.55),
-                point(-0.47, -0.28),
-                point(0., 0.),
-                point(-0.47, 0.27),
-                point(0.47, 0.27),
-            ];
-            let tint = |shade: f32, side: bool| {
-                let [r, g, b, a] = if side && material == Block::Grass {
-                    Block::Dirt.color()
-                } else {
-                    material.color()
-                };
-                [r * shade, g * shade, b * shade, a]
-            };
-            for (corners, shade, side) in [
-                ([top, right, mid, left], 1., false),
-                ([left, mid, base, front_left], 0.76, true),
-                ([mid, right, front_right, base], 0.52, true),
-            ] {
-                let [a, b, c, d] = corners;
-                mesh.triangle([a, b, c], tint(shade, side));
-                mesh.triangle([a, c, d], tint(shade, side));
+        }
+        let menu = layout.inventory_icon();
+        mesh.circle(menu, br, PANEL);
+        mesh.ring(menu, br, br * 0.042, WHITE);
+        for y in -1..=1 {
+            for x in -1..=1 {
+                mesh.rect(
+                    menu + Vec2::new(x as f32, y as f32) * br * 0.32 - Vec2::splat(br * 0.105),
+                    Vec2::splat(br * 0.21),
+                    WHITE,
+                );
             }
         }
         let center = layout.size * 0.5;
@@ -613,6 +678,15 @@ struct Overlay {
 }
 
 impl Overlay {
+    fn rect(&mut self, at: Vec2, size: Vec2, color: [f32; 4]) {
+        let a = at;
+        let b = at + Vec2::X * size.x;
+        let c = at + size;
+        let d = at + Vec2::Y * size.y;
+        self.triangle([a, b, c], color);
+        self.triangle([a, c, d], color);
+    }
+
     fn triangle(&mut self, p: [Vec2; 3], [r, g, b, a]: [f32; 4]) {
         self.verts.extend(p.map(|p| {
             [

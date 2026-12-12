@@ -12,7 +12,6 @@ pub(crate) enum Action {
 pub(crate) struct Layout {
     pub(crate) size: Vec2,
     pub(crate) buttons: [(Action, Vec2); 4],
-    pub(crate) palette: [Vec2; 3],
     pub(crate) radius: f32,
     pub(crate) thumb: f32,
     pub(crate) travel: f32,
@@ -28,17 +27,8 @@ impl Layout {
         // edge, leaving space for the system gesture area.
         let edit_y = size.y - unit * 0.115;
         let right = size.x - unit * 0.25;
-        let palette_y = if size.x < size.y * 1.15 {
-            edit_y - unit * 0.2
-        } else {
-            edit_y
-        };
         Self {
             size,
-            palette: std::array::from_fn(|slot| {
-                Vec2::new(unit * (0.15 + slot as f32 * 0.20), palette_y)
-            }),
-
             buttons: [
                 (Action::Place, Vec2::new(right - unit * 0.16, edit_y)),
                 (Action::Break, Vec2::new(right + unit * 0.04, edit_y)),
@@ -50,6 +40,23 @@ impl Layout {
             travel: 36. * scale,
             deadzone: 4. * scale,
         }
+    }
+
+    pub(crate) fn inventory_icon(&self) -> Vec2 {
+        Vec2::new(self.size.x * 0.5, self.size.min_element() * 0.13)
+    }
+
+    pub(crate) fn hotbar(&self) -> (Vec2, f32) {
+        let unit = self.size.min_element();
+        let left = unit * 0.035;
+        let size = (self.buttons[0].1.x - self.button_radius() * 1.3 - left).min(unit * 0.80) / 9.;
+        (Vec2::new(left, self.buttons[0].1.y - size * 0.5), size)
+    }
+
+    pub(crate) fn panel(&self) -> (Vec2, f32) {
+        use crate::inventory::SIZE;
+        let scale = (self.size.x * 0.90 / SIZE.x).min(self.size.y * 0.93 / SIZE.y);
+        ((self.size - SIZE * scale) * 0.5, scale)
     }
 
     pub(crate) fn button_radius(&self) -> f32 {
@@ -70,7 +77,6 @@ pub(crate) struct Controls {
     contacts: [Option<Contact>; 2],
     pub(crate) axes: [Vec2; 2],
     actions: [bool; 4],
-    pending_slot: Option<usize>,
 }
 
 impl Controls {
@@ -82,12 +88,6 @@ impl Controls {
             .find(|(_, (_, at))| at.distance(pos) <= layout.button_radius() * 1.15)
         {
             self.actions[i] = true;
-        } else if let Some(slot) = layout
-            .palette
-            .iter()
-            .position(|at| at.distance(pos) <= layout.button_radius() * 1.15)
-        {
-            self.pending_slot = Some(slot);
         } else {
             let i = usize::from(pos.x >= layout.size.x * 0.5);
             if self.contacts[i].is_none() {
@@ -140,10 +140,6 @@ impl Controls {
 
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
-    }
-
-    pub(crate) fn take_slot(&mut self) -> Option<usize> {
-        self.pending_slot.take()
     }
 
     pub(crate) fn take_actions(&mut self) -> [bool; 4] {
@@ -225,32 +221,27 @@ mod tests {
     }
 
     #[test]
-    fn block_slots_do_not_overlap_actions_or_start_a_joystick() {
+    fn nine_hotbar_slots_and_inventory_icon_fit_without_covering_world_actions() {
         for (w, h) in [(2400, 1080), (1920, 1440), (1080, 1920)] {
             let layout = Layout::new(w, h, 320);
-            let mut input = Controls::default();
+            let (origin, side) = layout.hotbar();
+            assert!(side > 0.);
             let hit = layout.button_radius() * 1.15;
-            for (slot, &point) in layout.palette.iter().enumerate() {
-                assert!(
-                    layout
-                        .buttons
-                        .iter()
-                        .all(|(_, action)| point.distance(*action) > 2. * hit)
-                );
-                assert!(
-                    layout
-                        .palette
-                        .iter()
-                        .enumerate()
-                        .all(|(other, center)| slot == other || point.distance(*center) > 2. * hit)
-                );
-                input.down(&layout, 1, point);
-                input.motion(&layout, 1, point + Vec2::X * 100.);
-                assert_eq!(input.take_slot(), Some(slot));
-                assert_eq!(input.take_slot(), None);
-                assert_eq!(input.take_actions(), [false; 4]);
-                assert_eq!(input.axes, [Vec2::ZERO; 2]);
-            }
+            assert!(origin.x + 9. * side + hit < layout.buttons[0].1.x);
+            assert!(origin.y + side < layout.size.y);
+            assert!(
+                layout
+                    .buttons
+                    .iter()
+                    .all(|(_, p)| p.distance(layout.inventory_icon()) > 2. * hit)
+            );
+            let (origin, scale) = layout.panel();
+            assert!(origin.min_element() > 0.);
+            assert!(
+                (origin + crate::inventory::SIZE * scale)
+                    .cmplt(layout.size)
+                    .all()
+            );
         }
     }
 

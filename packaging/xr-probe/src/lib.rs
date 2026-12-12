@@ -22,6 +22,8 @@ mod flat_controls;
 mod flat_surface;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
+#[cfg(feature = "horizon-mesh-probe")]
+mod inventory;
 mod math;
 #[cfg(feature = "horizon-mesh-probe")]
 mod preview_generation;
@@ -39,6 +41,8 @@ mod preview_zip;
 mod region_preview;
 #[cfg(feature = "horizon-terrain-probe")]
 mod terrain;
+#[cfg(feature = "horizon-mesh-probe")]
+mod vr_inventory_render;
 mod vulkan;
 #[cfg(feature = "horizon-world-probe")]
 mod world;
@@ -210,7 +214,15 @@ pub fn run(
         }
     };
     #[cfg(feature = "horizon-mesh-probe")]
-    let mut palette = build_palette::Palette::default();
+    let mut inventory = inventory::Inventory::default();
+    #[cfg(feature = "horizon-mesh-probe")]
+    let (mut inventory_edge, mut pointer_edge, mut cycle_edge) = (
+        inventory::Edge::default(),
+        inventory::Edge::default(),
+        inventory::Edge::default(),
+    );
+    #[cfg(feature = "horizon-mesh-probe")]
+    let mut block_edit_ready = true;
     #[cfg(feature = "horizon-mesh-probe")]
     let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
@@ -261,7 +273,12 @@ pub fn run(
                     if !focused {
                         player.pause();
                         #[cfg(feature = "horizon-mesh-probe")]
-                        palette.cycle(None);
+                        {
+                            inventory_edge.update(None);
+                            pointer_edge.update(None);
+                            cycle_edge.update(None);
+                            block_edit_ready = false;
+                        }
                         #[cfg(feature = "horizon-mesh-probe")]
                         if let Some(sample) = &mut sample {
                             sample.update(None, &mut arena);
@@ -315,6 +332,13 @@ pub fn run(
         stream.begin()?;
         let time = state.predicted_display_time;
         if !state.should_render {
+            #[cfg(feature = "horizon-mesh-probe")]
+            {
+                inventory_edge.update(None);
+                pointer_edge.update(None);
+                cycle_edge.update(None);
+                block_edit_ready = false;
+            }
             #[cfg(feature = "horizon-world-probe")]
             player.pause();
             stream.end(time, blend, &[])?;
@@ -329,7 +353,12 @@ pub fn run(
                 #[cfg(feature = "horizon-world-probe")]
                 player.pause();
                 #[cfg(feature = "horizon-mesh-probe")]
-                palette.cycle(None);
+                {
+                    inventory_edge.update(None);
+                    pointer_edge.update(None);
+                    cycle_edge.update(None);
+                    block_edit_ready = false;
+                }
                 #[cfg(feature = "horizon-mesh-probe")]
                 if let Some(sample) = &mut sample {
                     sample.update(None, &mut arena);
@@ -371,11 +400,29 @@ pub fn run(
                 last_pressed = pressed;
             }
             #[cfg(feature = "horizon-mesh-probe")]
-            palette.cycle(if focused {
-                hands[1].palette_button
+            let mut wrist_panel = None;
+            #[cfg(feature = "horizon-mesh-probe")]
+            let menu_changed = inventory_edge.update(if focused {
+                hands[0].inventory_button
             } else {
                 None
             });
+            #[cfg(feature = "horizon-mesh-probe")]
+            if menu_changed {
+                inventory.toggle();
+                pointer_edge.update(None);
+                block_edit_ready = false;
+                player.pause();
+            }
+            #[cfg(feature = "horizon-mesh-probe")]
+            if cycle_edge.update(if focused {
+                hands[1].palette_button
+            } else {
+                None
+            }) && !inventory.open
+            {
+                inventory.cycle();
+            }
             #[cfg(feature = "horizon-world-probe")]
             let (tracking, highlight) = {
                 let left = math::pose(eyes_now[0].pose);
@@ -393,9 +440,16 @@ pub fn run(
                 }
                 #[cfg(feature = "horizon-mesh-probe")]
                 let recenter = {
-                    let switched = sample
-                        .as_mut()
-                        .is_some_and(|sample| sample.update(hands[1].preview_button, &mut arena));
+                    let switched = sample.as_mut().is_some_and(|sample| {
+                        sample.update(
+                            if inventory.open {
+                                None
+                            } else {
+                                hands[1].preview_button
+                            },
+                            &mut arena,
+                        )
+                    });
                     if switched {
                         player.pause();
                         pass.set_world_mesh(&arena.mesh());
@@ -403,14 +457,14 @@ pub fn run(
                     }
                     recenter || switched
                 };
-                player.tick(
-                    &arena,
-                    midpoint,
-                    forward,
-                    [hands[0].axis, hands[1].axis],
-                    time.as_nanos(),
-                    recenter,
-                );
+                let axes = [hands[0].axis, hands[1].axis];
+                #[cfg(feature = "horizon-mesh-probe")]
+                let axes = if inventory.open {
+                    [glam::Vec2::ZERO; 2]
+                } else {
+                    axes
+                };
+                player.tick(&arena, midpoint, forward, axes, time.as_nanos(), recenter);
                 let tracking = player.transform();
                 let world_head = tracking.transform_point3(midpoint);
                 #[cfg(feature = "horizon-mesh-probe")]
@@ -426,10 +480,62 @@ pub fn run(
                 };
                 // Both hands use the same visible right-hand aim. In a one-controller
                 // profile the available aim is used instead.
+                let can_edit = focused;
                 #[cfg(feature = "horizon-mesh-probe")]
-                arena.select_build_block(palette.selected());
+                let can_edit = {
+                    let mut can_edit = can_edit;
+                    if inventory.open {
+                        let wrist = hands[0].pose.and_then(|grip| {
+                            inventory::Wrist::from_grip(tracking * math::pose(grip), world_head)
+                        });
+                        let right = hands[1].aim.map(|pose| tracking * math::pose(pose));
+                        let click = pointer_edge.update(
+                            (focused && wrist.is_some() && right.is_some())
+                                .then_some(hands[1].pressed),
+                        );
+                        if let Some(wrist) = wrist {
+                            let mut panel = inventory::VrPanel {
+                                wrist,
+                                hover: None,
+                                cursor: None,
+                                ray: None,
+                            };
+                            if let Some(right) = right {
+                                let from = right.w_axis.truncate();
+                                let dir = -right.z_axis.truncate();
+                                let hit = wrist.aim(from, dir);
+                                panel.ray =
+                                    Some((from, hit.map_or(from + dir * 0.7, |(_, point)| point)));
+                                if let Some((uv, _)) = hit {
+                                    panel.cursor = Some(uv);
+                                    panel.hover = inventory.at(uv);
+                                    if click && let Some(slot) = panel.hover {
+                                        inventory.press(slot);
+                                        block_edit_ready = false;
+                                    }
+                                }
+                            }
+                            if inventory.open {
+                                wrist_panel = Some(panel);
+                            }
+                        }
+                        can_edit = false;
+                    } else {
+                        pointer_edge.update(None);
+                        if !block_edit_ready && hands.iter().all(|h| !h.pressed) && !menu_changed {
+                            block_edit_ready = true;
+                        }
+                        can_edit &= block_edit_ready && !menu_changed;
+                    }
+                    if let Some(block) = inventory.block() {
+                        arena.select_build_block(block);
+                    } else if hands[0].pressed {
+                        can_edit = false;
+                    }
+                    can_edit
+                };
                 let [place, remove] = player.edit_edges([hands[0].pressed, hands[1].pressed]);
-                if focused
+                if can_edit
                     && place != remove
                     && let Some(h) = hit(&arena)
                     && arena.edit(h, place, world_head)
@@ -437,6 +543,8 @@ pub fn run(
                     pass.set_world_mesh(&arena.mesh());
                 }
                 let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
+                #[cfg(feature = "horizon-mesh-probe")]
+                let highlight = if inventory.open { None } else { highlight };
                 (tracking, highlight)
             };
             #[cfg(feature = "horizon-mesh-probe")]
@@ -468,7 +576,9 @@ pub fn run(
                         };
                         #[cfg(feature = "horizon-mesh-probe")]
                         let color = if i == 1 && hand.palette_button.is_some() && !hand.pressed {
-                            palette.selected().color()
+                            inventory
+                                .block()
+                                .map_or([0.38, 0.41, 0.45, 1.], |block| block.color())
                         } else {
                             color
                         };
@@ -509,6 +619,8 @@ pub fn run(
                     eye_pose.w_axis.truncate(),
                     #[cfg(feature = "horizon-terrain-probe")]
                     center,
+                    #[cfg(feature = "horizon-mesh-probe")]
+                    wrist_panel.as_ref().map(|panel| (panel, &inventory)),
                 )?;
             }
             Ok(Some(eyes_now))
@@ -621,6 +733,10 @@ impl<'a> Eye<'a> {
         cubes: &[Cube],
         #[cfg(feature = "horizon-render-probe")] eye_origin: Vec3,
         #[cfg(feature = "horizon-terrain-probe")] terrain_anchor: Vec3,
+        #[cfg(feature = "horizon-mesh-probe")] inventory: Option<(
+            &inventory::VrPanel,
+            &inventory::Inventory,
+        )>,
     ) -> Result<()> {
         let i = self.chain.acquire_image()? as usize;
         self.chain.wait_image(xr::Duration::INFINITE)?;
@@ -644,6 +760,8 @@ impl<'a> Eye<'a> {
                     eye_origin,
                     #[cfg(feature = "horizon-terrain-probe")]
                     Some(terrain_anchor),
+                    #[cfg(feature = "horizon-mesh-probe")]
+                    inventory,
                 )
             });
         let released = self.chain.release_image();
@@ -675,6 +793,8 @@ struct Hand {
     preview_button: Option<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     palette_button: Option<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    inventory_button: Option<bool>,
     #[cfg(feature = "horizon-world-probe")]
     axis: glam::Vec2,
     #[cfg(feature = "horizon-world-probe")]
@@ -689,6 +809,8 @@ struct Controls {
     preview_button: xr::Action<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     palette_button: xr::Action<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    inventory_button: xr::Action<bool>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
     #[cfg(feature = "horizon-world-probe")]
@@ -719,6 +841,9 @@ impl Controls {
         #[cfg(feature = "horizon-mesh-probe")]
         let palette_button =
             set.create_action::<bool>("build_palette", "Cycle building block", &users[1..])?;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let inventory_button =
+            set.create_action::<bool>("inventory", "Open wrist inventory", &users[..1])?;
         #[cfg(feature = "horizon-world-probe")]
         let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
         #[cfg(feature = "horizon-world-probe")]
@@ -784,6 +909,15 @@ impl Controls {
                     bindings.push(xr::Binding::new(&preview_button, b));
                     let a = instance.string_to_path("/user/hand/right/input/a/click")?;
                     bindings.push(xr::Binding::new(&palette_button, a));
+                    let x = instance.string_to_path("/user/hand/left/input/x/click")?;
+                    bindings.push(xr::Binding::new(&inventory_button, x));
+                    match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
+                        Ok(()) => continue,
+                        Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                            bindings.pop();
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
                     match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
                         Ok(()) => continue,
                         Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
@@ -828,6 +962,8 @@ impl Controls {
             preview_button,
             #[cfg(feature = "horizon-mesh-probe")]
             palette_button,
+            #[cfg(feature = "horizon-mesh-probe")]
+            inventory_button,
             users,
             spaces,
             #[cfg(feature = "horizon-world-probe")]
@@ -896,6 +1032,8 @@ impl Controls {
             hands[1].preview_button = state.is_active.then_some(state.current_state);
             let state = self.palette_button.state(session, self.users[1])?;
             hands[1].palette_button = state.is_active.then_some(state.current_state);
+            let state = self.inventory_button.state(session, self.users[0])?;
+            hands[0].inventory_button = state.is_active.then_some(state.current_state);
         }
         Ok(hands)
     }

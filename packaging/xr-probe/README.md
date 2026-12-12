@@ -542,3 +542,25 @@ same three blocks; the right hand marker shows the selected color. B and the
 triggers retain their original roles. Both the arena and generated demo
 support the same materials; imported maps remain read-only. Old stone and
 air edits are loaded without moving them. The generator is unchanged.
+
+### 0.19.0: Creative inventory interaction preview
+
+The phone opens a centered creative item picker from the top grid button.
+It shares the desktop coordinates (5 rows of 9, then a 9-slot hotbar).
+Tap a catalogue block and then a hotbar slot, or drag to the slot. Close
+the panel and tap the wanted hotbar slot to equip it. The world does not
+receive edit inputs while the panel is open.
+
+In VR press left **X**, look at the panel attached behind the left grip,
+aim with the right controller and click with the right trigger. The ray
+highlights the slot and is never used to mine while the panel is open.
+Press X again or click the close button. Actual arm tracking is derived
+from the left controller, not an elbow/body tracking extension. Existing
+right A cycling, B scene switch and trigger mappings remain outside the UI.
+The pointer/input separation references [QuestCraft's controls](https://github.com/QuestCraftPlusPlus/QuestCraft#controls)
+and [Vivecraft's main-hand GUI pointer](https://www.vivecraft.org/how-to-play/#other-vr-features).
+The left-arm panel is Horizon's adaptation, not QuestCraft's default menu.
+
+This preview supports the demo's three creative blocks. It does not yet
+port the PC's full catalogue, resource visuals, search, tabs, or survival
+stack, equipment and crafting screens. Do not treat it as full PC parity.
