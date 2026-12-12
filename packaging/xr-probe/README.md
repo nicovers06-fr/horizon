@@ -64,3 +64,35 @@ frame ownership without this synchronous diagnostic design.
 
 **Reference:** [OpenXR specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html);
 [openxrs Vulkan usage example](https://docs.rs/crate/openxr/0.22.0/source/examples/vulkan.rs).
+
+## XR-02a: Horizon rendering diagnostic
+
+The opt-in build renders the same tiny stereo test scene with Horizon's actual
+`world_primitives.wgsl` line stages, not the standalone probe shader. It uses
+the desktop game's pinned wgpu/Naga version and vendored Vulkan HAL, on
+OpenXR's chosen Vulkan physical device, logical device and graphics queue.
+It does not load a world, textures or Minecraft files.
+
+```bash
+XR_HORIZON_RENDER_PROBE=1 ./android/build-apk.sh out
+XR_HORIZON_RENDER_PROBE=1 ./build-frame.sh out
+cargo +1.95.0 test --locked --features horizon-render-probe
+```
+
+Android produces `horizon-xr-render-probe-debug.apk` (app **Horizon XR Render
+Probe**) with its own package ID. It installs alongside the original XR-01
+probe. Linux produces `horizon-xr-render-probe-arm64` for Steam Frame.
+The experiment needs a Vulkan 1.3 instance loader and OpenXR swapchain color
+images supporting transfer destination usage. It keeps two wgpu offscreen
+textures, one per eye, and copies GPU-to-GPU to the acquired images before
+release; no CPU pixel readback in the app. It waits twice per eye for the
+diagnostic, not a basis for benchmarking or production frame pacing.
+
+Test the right app on the headset: the wireframe cube and hand markers should
+have depth, remain upright, and track your head and controllers. Each trigger
+changes its matching marker; both triggers recenter. Check that the view
+returns after opening and closing the system menu. On Android,
+`adb logcat -s HorizonXR` (or the device log viewer) helps locate a black
+screen/exit. The assets-free CPU Vulkan test exercises the same wgpu shader
+and native copy barriers using simulated swapchain images. It does not test
+a headset compositor or confirm compatibility on any particular device.

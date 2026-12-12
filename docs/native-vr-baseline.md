@@ -27,3 +27,30 @@ Base du moteur : `a99099ff48af8feab1c2874e22af95aa4fbce558`. Plan :
 **Après XR-01 :** vérifier l’interopérabilité Vulkan/wgpu 30.0.1 et le choix
 de device sur le casque qui aura validé le probe, puis créer l’interface de
 vues/cibles externes. Garder la boucle du jeu plat inchangée jusque-là.
+
+## XR-02a checkpoint: shared graphics device and first Horizon shader
+
+XR-01 passed on a physical Quest 3, as reported by Nicolas. This does not
+validate the different XR-02a renderer.
+
+XR-02a is a separately installable diagnostic. The same Horizon world-line
+shader and wgpu/Naga/HAL versions are used on the Vulkan graphics queue chosen
+by OpenXR. There is one offscreen wgpu target per eye; each image is copied on
+the GPU to a matching acquired OpenXR color image, then restored to
+`COLOR_ATTACHMENT_OPTIMAL` before release. Wgpu keeps ownership of its own
+textures throughout. The first experiment requires a Vulkan 1.3 instance
+loader: with a 1.1 app version, a Vulkan 1.4 software adapter caused the
+existing HAL to select unsupported core semaphore calls and SPIR-V 1.6.
+A 1.3 application version matches Horizon's native HAL setup. The original
+probe still targets 1.1.
+
+Lavapipe plus Khronos validation layers exercises the real shader, stereo
+separation, vertical orientation and native copy into simulated swapchain
+images on the imported queue. It is not OpenXR runtime validation. Quest 3,
+PICO 4 and Steam Frame still need physical testing of this diagnostic, and
+on-device performance measurements remain out of scope here.
+
+Next after the interop check: accept offscreen per-eye state in Horizon's
+actual scene renderer, keep common world preparation and eye-specific
+projection/culling apart, then connect a small asset-free terrain fixture.
+Only after that, connect the playable local world.

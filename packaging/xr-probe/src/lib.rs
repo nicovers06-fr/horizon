@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
+#[cfg(feature = "horizon-render-probe")]
+mod interop;
 mod math;
 mod vulkan;
 
@@ -8,8 +10,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use ash::vk;
 use glam::{Mat4, Vec3};
+#[cfg(feature = "horizon-render-probe")]
+use interop::{Pass, Target};
 use openxr as xr;
-use vulkan::{Cube, Graphics, Pass, Target};
+use vulkan::{Cube, Graphics};
+#[cfg(not(feature = "horizon-render-probe"))]
+use vulkan::{Pass, Target};
 
 const STEREO: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
 #[cfg(target_os = "linux")]
@@ -86,6 +92,10 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
     let format = select_format(&session.enumerate_swapchain_formats()?)?;
     let pass = Pass::new(&graphics, format)?;
+    #[cfg(feature = "horizon-render-probe")]
+    info(format_args!(
+        "XR-02: Horizon world lines on OpenXR Vulkan queue"
+    ));
     let [left, right] = [
         Eye::new(&session, &pass, views[0], format)?,
         Eye::new(&session, &pass, views[1], format)?,
@@ -190,7 +200,7 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                 let vp = math::projection(view.fov, 0.05, 100.) * math::pose(view.pose).inverse();
                 let mut cubes = Vec::with_capacity(3);
                 cubes.push(Cube {
-                    matrix: vp * Mat4::from_translation(center),
+                    model: Mat4::from_translation(center),
                     color: [0.2, 1., 0.7, 1.],
                 });
                 for (i, hand) in hands.iter().enumerate() {
@@ -201,12 +211,12 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                             _ => [0.25, 0.65, 1., 1.],
                         };
                         cubes.push(Cube {
-                            matrix: vp * math::pose(p) * Mat4::from_scale(Vec3::splat(0.10)),
+                            model: math::pose(p) * Mat4::from_scale(Vec3::splat(0.10)),
                             color,
                         });
                     }
                 }
-                eye.draw(&pass, &cubes)?;
+                eye.draw(&pass, vp, &cubes)?;
             }
             Ok(Some(eyes_now))
         })();
@@ -246,7 +256,12 @@ fn select_format(formats: &[u32]) -> Result<vk::Format> {
 
 struct Eye<'a> {
     // Drop Vulkan framebuffers/image views before the runtime swapchain that owns the images.
+    #[cfg(not(feature = "horizon-render-probe"))]
     targets: Vec<Target<'a>>,
+    #[cfg(feature = "horizon-render-probe")]
+    target: Target<'a>,
+    #[cfg(feature = "horizon-render-probe")]
+    images: Vec<u64>,
     chain: xr::Swapchain<xr::Vulkan>,
     extent: xr::Extent2Di,
 }
@@ -261,9 +276,12 @@ impl<'a> Eye<'a> {
         let w = view.recommended_image_rect_width;
         let h = view.recommended_image_rect_height;
         ensure!(w > 0 && h > 0, "invalid dimensions for XR eye");
+        let usage_flags = xr::SwapchainUsageFlags::COLOR_ATTACHMENT;
+        #[cfg(feature = "horizon-render-probe")]
+        let usage_flags = usage_flags | xr::SwapchainUsageFlags::TRANSFER_DST;
         let chain = session.create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
-            usage_flags: xr::SwapchainUsageFlags::COLOR_ATTACHMENT,
+            usage_flags,
             format: format.as_raw() as u32,
             sample_count: 1,
             width: w,
@@ -272,22 +290,29 @@ impl<'a> Eye<'a> {
             array_size: 1,
             mip_count: 1,
         })?;
-        let targets = chain
-            .enumerate_images()?
+        let extent = vk::Extent2D {
+            width: w,
+            height: h,
+        };
+        let images = chain.enumerate_images()?;
+        ensure!(
+            !images.is_empty(),
+            "XR runtime did not provide swapchain images"
+        );
+        #[cfg(not(feature = "horizon-render-probe"))]
+        let targets = images
             .into_iter()
-            .map(|image| {
-                pass.target(
-                    image,
-                    format,
-                    vk::Extent2D {
-                        width: w,
-                        height: h,
-                    },
-                )
-            })
+            .map(|image| pass.target(image, format, extent))
             .collect::<Result<Vec<_>>>()?;
+        #[cfg(feature = "horizon-render-probe")]
+        let target = pass.target(format, extent)?;
         Ok(Self {
+            #[cfg(not(feature = "horizon-render-probe"))]
             targets,
+            #[cfg(feature = "horizon-render-probe")]
+            target,
+            #[cfg(feature = "horizon-render-probe")]
+            images,
             chain,
             extent: xr::Extent2Di {
                 width: i32::try_from(w)?,
@@ -296,14 +321,21 @@ impl<'a> Eye<'a> {
         })
     }
 
-    fn draw(&mut self, pass: &Pass<'_>, cubes: &[Cube]) -> Result<()> {
+    fn draw(&mut self, pass: &Pass<'_>, vp: Mat4, cubes: &[Cube]) -> Result<()> {
         let i = self.chain.acquire_image()? as usize;
         self.chain.wait_image(xr::Duration::INFINITE)?;
+        #[cfg(not(feature = "horizon-render-probe"))]
         let result = self
             .targets
             .get(i)
             .context("invalid acquired image index")
-            .and_then(|target| pass.draw(target, cubes));
+            .and_then(|target| pass.draw(target, vp, cubes));
+        #[cfg(feature = "horizon-render-probe")]
+        let result = self
+            .images
+            .get(i)
+            .context("invalid acquired image index")
+            .and_then(|image| pass.draw(&self.target, *image, vp, cubes));
         let released = self.chain.release_image();
         result?;
         released?;

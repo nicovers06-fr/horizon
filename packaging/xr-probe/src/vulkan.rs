@@ -1,9 +1,13 @@
+#[cfg(not(feature = "horizon-render-probe"))]
 use std::io::Cursor;
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use ash::vk::{self, Handle};
 use glam::Mat4;
 use openxr as xr;
+
+#[cfg(feature = "horizon-render-probe")]
+use crate::interop;
 
 pub(crate) struct Graphics {
     // Drop the loader last; device and instance dispatch tables use its code.
@@ -12,29 +16,53 @@ pub(crate) struct Graphics {
     physical: vk::PhysicalDevice,
     device: Option<ash::Device>,
     family: u32,
+    #[cfg(feature = "horizon-render-probe")]
+    pub(crate) horizon: Option<interop::Gpu>,
 }
 
 impl Graphics {
     pub(crate) fn new(xr: &xr::Instance, system: xr::SystemId) -> Result<Self> {
-        let v = xr::Version::new(1, 1, 0);
+        #[cfg(not(feature = "horizon-render-probe"))]
+        let api_version = vk::API_VERSION_1_1;
+        #[cfg(feature = "horizon-render-probe")]
+        let api_version = interop::INSTANCE_API_VERSION;
+        let v = xr::Version::new(
+            vk::api_version_major(api_version) as u16,
+            vk::api_version_minor(api_version) as u16,
+            0,
+        );
         let req = xr.graphics_requirements::<xr::Vulkan>(system)?;
         ensure!(
             req.min_api_version_supported <= v
                 && v.major() <= req.max_api_version_supported.major(),
-            "OpenXR runtime does not admit Vulkan 1.1"
+            "OpenXR runtime does not admit Vulkan {v}"
         );
         // SAFETY: Vulkan function pointer has the same calling convention and ABI as the
         // OpenXR PFN; the raw creation structs and extension chain live through the calls.
         unsafe {
             let entry = ash::Entry::load().context("load Vulkan")?;
+            #[cfg(feature = "horizon-render-probe")]
+            ensure!(
+                entry
+                    .try_enumerate_instance_version()?
+                    .unwrap_or(vk::API_VERSION_1_0)
+                    >= api_version,
+                "Horizon render diagnostic needs a Vulkan 1.3 instance loader",
+            );
             let gipa = std::mem::transmute::<
                 vk::PFN_vkGetInstanceProcAddr,
                 xr::sys::platform::VkGetInstanceProcAddr,
             >(entry.static_fn().get_instance_proc_addr);
             let app = vk::ApplicationInfo::default()
                 .application_name(c"Horizon XR Probe")
-                .api_version(vk::API_VERSION_1_1);
+                .api_version(api_version);
             let info = vk::InstanceCreateInfo::default().application_info(&app);
+            #[cfg(feature = "horizon-render-probe")]
+            let extensions = interop::instance_extensions(&entry)?;
+            #[cfg(feature = "horizon-render-probe")]
+            let pointers: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();
+            #[cfg(feature = "horizon-render-probe")]
+            let info = info.enabled_extension_names(&pointers);
             let raw = xr
                 .create_vulkan_instance(
                     system,
@@ -50,6 +78,8 @@ impl Graphics {
                 physical: vk::PhysicalDevice::null(),
                 device: None,
                 family: 0,
+                #[cfg(feature = "horizon-render-probe")]
+                horizon: None,
             };
             out.physical =
                 vk::PhysicalDevice::from_raw(xr.vulkan_graphics_device(system, raw)? as u64);
@@ -65,24 +95,116 @@ impl Graphics {
                 .position(|f| f.queue_count > 0 && f.queue_flags.contains(vk::QueueFlags::GRAPHICS))
                 .context("GPU selected by OpenXR has no graphics queue")?
                 as u32;
-            let queues = [vk::DeviceQueueCreateInfo::default()
-                .queue_family_index(out.family)
-                .queue_priorities(&[1.0])];
-            let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues);
-            let raw_device = xr
-                .create_vulkan_device(
-                    system,
-                    gipa,
-                    out.physical.as_raw() as _,
-                    (&info as *const vk::DeviceCreateInfo).cast(),
-                )?
-                .map_err(vk::Result::from_raw)?;
-            out.device = Some(ash::Device::load(
-                out.instance.fp_v1_0(),
-                vk::Device::from_raw(raw_device as u64),
-            ));
+            #[cfg(feature = "horizon-render-probe")]
+            {
+                let horizon = interop::Gpu::new(
+                    &out._entry,
+                    &out.instance,
+                    out.physical,
+                    out.family,
+                    extensions,
+                    |info| {
+                        let device = xr
+                            .create_vulkan_device(
+                                system,
+                                gipa,
+                                out.physical.as_raw() as _,
+                                (info as *const vk::DeviceCreateInfo).cast(),
+                            )?
+                            .map_err(vk::Result::from_raw)?;
+                        let device = ash::Device::load(
+                            out.instance.fp_v1_0(),
+                            vk::Device::from_raw(device as u64),
+                        );
+                        // Establish ownership before any later fallible HAL import.
+                        out.device = Some(device.clone());
+                        Ok(device)
+                    },
+                )?;
+                out.horizon = Some(horizon);
+            }
+            #[cfg(not(feature = "horizon-render-probe"))]
+            {
+                let queues = [vk::DeviceQueueCreateInfo::default()
+                    .queue_family_index(out.family)
+                    .queue_priorities(&[1.0])];
+                let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues);
+                let raw_device = xr
+                    .create_vulkan_device(
+                        system,
+                        gipa,
+                        out.physical.as_raw() as _,
+                        (&info as *const vk::DeviceCreateInfo).cast(),
+                    )?
+                    .map_err(vk::Result::from_raw)?;
+                out.device = Some(ash::Device::load(
+                    out.instance.fp_v1_0(),
+                    vk::Device::from_raw(raw_device as u64),
+                ));
+            }
             Ok(out)
         }
+    }
+
+    #[cfg(all(test, target_os = "linux", feature = "horizon-render-probe"))]
+    pub(crate) fn software_test_device() -> Result<Self> {
+        // Use the exact HAL import path with direct Vulkan creation in place of
+        // xrCreateVulkan* only. No XR runtime or compositor is implied by this test.
+        unsafe {
+            let entry = ash::Entry::load()?;
+            let extensions = interop::instance_extensions(&entry)?;
+            let pointers: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();
+            let app = vk::ApplicationInfo::default().api_version(interop::INSTANCE_API_VERSION);
+            let instance = entry.create_instance(
+                &vk::InstanceCreateInfo::default()
+                    .application_info(&app)
+                    .enabled_extension_names(&pointers),
+                None,
+            )?;
+            let mut out = Self {
+                _entry: entry,
+                instance,
+                physical: vk::PhysicalDevice::null(),
+                device: None,
+                family: 0,
+                horizon: None,
+            };
+            out.physical = out
+                .instance
+                .enumerate_physical_devices()?
+                .into_iter()
+                .find(|physical| {
+                    out.instance
+                        .get_physical_device_properties(*physical)
+                        .device_type
+                        == vk::PhysicalDeviceType::CPU
+                })
+                .context("this test needs a CPU Vulkan implementation (Mesa Lavapipe)")?;
+            out.family = out
+                .instance
+                .get_physical_device_queue_family_properties(out.physical)
+                .iter()
+                .position(|f| f.queue_count > 0 && f.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+                .context("no graphics queue")? as u32;
+            out.horizon = Some(interop::Gpu::new(
+                &out._entry,
+                &out.instance,
+                out.physical,
+                out.family,
+                extensions,
+                |info| {
+                    let device = out.instance.create_device(out.physical, info, None)?;
+                    out.device = Some(device.clone());
+                    Ok(device)
+                },
+            )?);
+            Ok(out)
+        }
+    }
+
+    #[cfg(feature = "horizon-render-probe")]
+    pub(crate) fn family(&self) -> u32 {
+        self.family
     }
 
     pub(crate) fn binding(&self) -> xr::vulkan::SessionCreateInfo {
@@ -95,13 +217,15 @@ impl Graphics {
         }
     }
 
-    fn device(&self) -> &ash::Device {
+    pub(crate) fn device(&self) -> &ash::Device {
         self.device.as_ref().expect("initialized graphics")
     }
 }
 
 impl Drop for Graphics {
     fn drop(&mut self) {
+        #[cfg(feature = "horizon-render-probe")]
+        drop(self.horizon.take());
         // SAFETY: XR session and all views borrow or are scoped inside Graphics' lifetime.
         unsafe {
             if let Some(device) = &self.device {
@@ -113,6 +237,7 @@ impl Drop for Graphics {
     }
 }
 
+#[cfg(not(feature = "horizon-render-probe"))]
 pub(crate) struct Pass<'a> {
     device: &'a ash::Device,
     queue: vk::Queue,
@@ -125,10 +250,11 @@ pub(crate) struct Pass<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Cube {
-    pub(crate) matrix: Mat4,
+    pub(crate) model: Mat4,
     pub(crate) color: [f32; 4],
 }
 
+#[cfg(not(feature = "horizon-render-probe"))]
 impl<'a> Pass<'a> {
     pub(crate) fn new(graphics: &'a Graphics, format: vk::Format) -> Result<Self> {
         let device = graphics.device();
@@ -307,7 +433,7 @@ impl<'a> Pass<'a> {
         }
     }
 
-    pub(crate) fn draw(&self, target: &Target<'_>, cubes: &[Cube]) -> Result<()> {
+    pub(crate) fn draw(&self, target: &Target<'_>, vp: Mat4, cubes: &[Cube]) -> Result<()> {
         let d = self.device;
         let cmd = self.command;
         let area = vk::Rect2D {
@@ -352,10 +478,12 @@ impl<'a> Pass<'a> {
             d.cmd_set_scissor(cmd, 0, &[area]);
             for cube in cubes {
                 let mut bytes = [0; 80];
-                for (out, value) in bytes
-                    .chunks_exact_mut(4)
-                    .zip(cube.matrix.to_cols_array().into_iter().chain(cube.color))
-                {
+                for (out, value) in bytes.chunks_exact_mut(4).zip(
+                    (vp * cube.model)
+                        .to_cols_array()
+                        .into_iter()
+                        .chain(cube.color),
+                ) {
                     out.copy_from_slice(&value.to_ne_bytes());
                 }
                 d.cmd_push_constants(
@@ -375,12 +503,13 @@ impl<'a> Pass<'a> {
                 vk::Fence::null(),
             )?;
             d.queue_wait_idle(self.queue)
-                .map_err(|e| anyhow!("wait for XR eye rendering: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("wait for XR eye rendering: {e}"))?;
         }
         Ok(())
     }
 }
 
+#[cfg(not(feature = "horizon-render-probe"))]
 impl Drop for Pass<'_> {
     fn drop(&mut self) {
         unsafe {
@@ -393,6 +522,7 @@ impl Drop for Pass<'_> {
     }
 }
 
+#[cfg(not(feature = "horizon-render-probe"))]
 pub(crate) struct Target<'a> {
     device: &'a ash::Device,
     view: vk::ImageView,
@@ -400,6 +530,7 @@ pub(crate) struct Target<'a> {
     extent: vk::Extent2D,
 }
 
+#[cfg(not(feature = "horizon-render-probe"))]
 impl Drop for Target<'_> {
     fn drop(&mut self) {
         unsafe {

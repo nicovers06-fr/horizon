@@ -18,9 +18,15 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$CARGO_TARGET_DIR/zig-cache}"
 [[ $CARGO_TARGET_DIR = /* ]] || { echo "CARGO_TARGET_DIR must be absolute" >&2; exit 1; }
 export RUSTFLAGS="${RUSTFLAGS:-} -C linker-flavor=gcc"
+args=()
+exe=horizon-xr-probe-arm64
+if [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-render-probe)
+  exe=horizon-xr-render-probe-arm64
+fi
 (
   cd "$root"
-  cargo build --locked --release --target aarch64-unknown-linux-gnu --bin horizon-xr-probe
+  cargo build --locked --release --target aarch64-unknown-linux-gnu --bin horizon-xr-probe "${args[@]}"
 )
-install -m 755 "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/horizon-xr-probe" "$out/horizon-xr-probe-arm64"
-readelf -h "$out/horizon-xr-probe-arm64" | grep -q AArch64
+install -m 755 "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release/horizon-xr-probe" "$out/$exe"
+readelf -h "$out/$exe" | grep -q AArch64

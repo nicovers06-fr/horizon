@@ -25,7 +25,17 @@ out=$(cd -- "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
-cargo build --locked --release --lib --target aarch64-linux-android
+args=()
+manifest="$root/android/AndroidManifest.xml"
+apk=horizon-xr-probe-debug.apk
+if [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-render-probe)
+  manifest="$work/AndroidManifest.xml"
+  sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
+      -e 's/Horizon XR Probe/Horizon XR Render Probe/' "$root/android/AndroidManifest.xml" > "$manifest"
+  apk=horizon-xr-render-probe-debug.apk
+fi
+cargo build --locked --release --lib --target aarch64-linux-android "${args[@]}"
 : "${XR_LOADER_AAR:=$work/openxr-loader.aar}"
 if [[ ! -f $XR_LOADER_AAR ]]; then
   curl -fsSL --retry 2 -o "$XR_LOADER_AAR" \
@@ -34,7 +44,7 @@ fi
 printf '%s  %s\n' a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643 "$XR_LOADER_AAR" | sha256sum --check
 unzip -p "$XR_LOADER_AAR" jni/arm64-v8a/libopenxr_loader.so > "$work/libopenxr_loader.so"
 unzip -p "$XR_LOADER_AAR" META-INF/LICENSE > "$work/OpenXR-Loader-LICENSE.txt"
-"$tools/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" -o "$work/base.apk"
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 python3 - "$work" "$CARGO_TARGET_DIR" <<'PY'
 from pathlib import Path
 import sys
@@ -55,6 +65,6 @@ if [[ ! -f $key ]]; then
     -dname "CN=Horizon XR local test, O=Development" -keyalg RSA -keysize 2048 -validity 365 >/dev/null
 fi
 "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
-  --ks-pass pass:android --key-pass pass:android --out "$out/horizon-xr-probe-debug.apk" "$work/aligned.apk"
-"$tools/apksigner" verify --verbose "$out/horizon-xr-probe-debug.apk"
-"$tools/zipalign" -c -P 16 4 "$out/horizon-xr-probe-debug.apk"
+  --ks-pass pass:android --key-pass pass:android --out "$out/$apk" "$work/aligned.apk"
+"$tools/apksigner" verify --verbose "$out/$apk"
+"$tools/zipalign" -c -P 16 4 "$out/$apk"

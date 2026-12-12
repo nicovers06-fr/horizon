@@ -12,11 +12,21 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+horizon-render-probe = ["dep:wgpu", "dep:pollster"]
+
+# Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
+[patch.crates-io]
+wgpu-hal = { path = "../../third_party/wgpu-hal" }
+naga = { path = "../../third_party/naga" }
+
 [dependencies]
 anyhow = "1"
 ash = { version = "0.38", default-features = false, features = ["loaded", "debug"] }
 glam = "0.30"
 openxr = "=0.22.0"
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"], optional = true }
+pollster = { version = "0.4", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ctrlc = "3"
@@ -28,3 +38,6 @@ log = "0.4"
 
 [build-dependencies]
 naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
+
+[dev-dependencies]
+naga = { version = "=30.0.1", features = ["wgsl-in"] }
