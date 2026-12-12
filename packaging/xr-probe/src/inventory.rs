@@ -988,6 +988,8 @@ impl Wrist {
 
 pub(crate) struct VrPanel {
     pub(crate) paused: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) resume_hint: &'static str,
     pub(crate) stats: Option<crate::frame_stats::Summary>,
     pub(crate) wrist: Wrist,
     pub(crate) hover: Option<usize>,
@@ -1000,9 +1002,15 @@ fn wrist_bar_slot(slot: usize) -> Vec2 {
 }
 
 impl VrPanel {
-    pub(crate) fn pause(wrist: Wrist, stats: Option<crate::frame_stats::Summary>) -> Self {
+    pub(crate) fn pause(
+        wrist: Wrist,
+        stats: Option<crate::frame_stats::Summary>,
+        #[cfg(target_os = "linux")] resume_hint: &'static str,
+    ) -> Self {
         Self {
             paused: true,
+            #[cfg(target_os = "linux")]
+            resume_hint,
             stats,
             wrist,
             hover: None,
@@ -1033,6 +1041,8 @@ impl VrPanel {
         }
         let panel = Self {
             paused: false,
+            #[cfg(target_os = "linux")]
+            resume_hint: "Y POUR REPRENDRE",
             stats: None,
             wrist,
             hover,

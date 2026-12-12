@@ -815,6 +815,7 @@ mod gpu_test {
                     inventory,
                     VrPanel {
                         paused: false,
+                        resume_hint: "Y POUR REPRENDRE",
                         stats: None,
                         cursor: Some(glam::Vec2::new(25., 35.)),
                         hover: Some(900),

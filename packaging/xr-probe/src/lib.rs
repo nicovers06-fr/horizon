@@ -26,6 +26,8 @@ mod demo_save;
 mod flat_controls;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
 mod flat_surface;
+#[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+mod frame_controller;
 #[cfg(feature = "horizon-mesh-probe")]
 mod frame_stats;
 #[cfg(feature = "horizon-render-probe")]
@@ -208,6 +210,8 @@ fn run_traced(
         );
         extensions.khr_android_create_instance = true;
     }
+    #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+    let native_frame = frame_controller::enable(&available, &mut extensions);
     trace("OpenXR: create instance");
     let instance = entry.create_instance(
         &xr::ApplicationInfo {
@@ -251,7 +255,13 @@ fn run_traced(
     trace("OpenXR: tracking space and controller bindings");
     let local =
         session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY)?;
-    let controls = Controls::new(&instance, &session, extensions.bd_controller_interaction)?;
+    let controls = Controls::new(
+        &instance,
+        &session,
+        extensions.bd_controller_interaction,
+        #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+        native_frame,
+    )?;
     trace("Vulkan: select swapchain format and create render pass");
     let format = select_format(&session.enumerate_swapchain_formats()?)?;
     let pass = Pass::new(&graphics, format)?;
@@ -310,6 +320,8 @@ fn run_traced(
     let (mut pause_edge, mut pause_anchor) = (inventory::Edge::default(), None);
     #[cfg(feature = "horizon-mesh-probe")]
     let (mut frames, mut pause_summary) = (frame_stats::FrameStats::default(), None);
+    #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+    let mut pause_hint = "Y POUR REPRENDRE";
     #[cfg(feature = "horizon-mesh-probe")]
     let mut sample = match world::SampleSwitch::with_storage(demo_path.as_deref()) {
         Ok(sample) => Some(sample),
@@ -531,6 +543,10 @@ fn run_traced(
             if pause_changed {
                 if pause_anchor.take().is_none() {
                     pause_summary = frames.summary();
+                    #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+                    {
+                        pause_hint = controls.pause_hint(&session);
+                    }
                     let tracking = player.transform();
                     let left = tracking * math::pose(eyes_now[0].pose);
                     let right = tracking * math::pose(eyes_now[1].pose);
@@ -648,7 +664,12 @@ fn run_traced(
                 let can_edit = {
                     let mut can_edit = can_edit;
                     if let Some(anchor) = pause_anchor {
-                        wrist_panel = Some(inventory::VrPanel::pause(anchor, pause_summary));
+                        wrist_panel = Some(inventory::VrPanel::pause(
+                            anchor,
+                            pause_summary,
+                            #[cfg(target_os = "linux")]
+                            pause_hint,
+                        ));
                         can_edit = false;
                     } else if pause_changed {
                         can_edit = false;
@@ -665,6 +686,8 @@ fn run_traced(
                             let mut panel = inventory::VrPanel {
                                 paused: false,
                                 stats: None,
+                                #[cfg(target_os = "linux")]
+                                resume_hint: "Y POUR REPRENDRE",
                                 wrist,
                                 hover: None,
                                 cursor: None,
@@ -1039,6 +1062,8 @@ struct Controls {
     inventory_button: xr::Action<bool>,
     #[cfg(feature = "horizon-mesh-probe")]
     pause_button: xr::Action<bool>,
+    #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+    frame_profile: Option<xr::Path>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
     #[cfg(feature = "horizon-world-probe")]
@@ -1054,6 +1079,7 @@ impl Controls {
         instance: &xr::Instance,
         session: &xr::Session<xr::Vulkan>,
         pico_controller: bool,
+        #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))] native_frame: bool,
     ) -> Result<Self> {
         let set = instance.create_action_set("probe", "Horizon XR probe", 0)?;
         let names = ["/user/hand/left", "/user/hand/right"];
@@ -1079,6 +1105,8 @@ impl Controls {
         let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
         #[cfg(feature = "horizon-world-probe")]
         let aim = set.create_action::<xr::Posef>("aim", "Block pointer", &users)?;
+        #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+        let mut frame_profile = None;
         for (profile, button) in [
             (
                 "/interaction_profiles/khr/simple_controller",
@@ -1092,7 +1120,13 @@ impl Controls {
                 "/interaction_profiles/bytedance/pico4_controller",
                 "/input/trigger/value",
             ),
+            #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+            (frame_controller::PROFILE, frame_controller::TRIGGER),
         ] {
+            #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+            if profile == frame_controller::PROFILE && !native_frame {
+                continue;
+            }
             if profile.starts_with("/interaction_profiles/bytedance/") && !pico_controller {
                 continue;
             }
@@ -1140,6 +1174,26 @@ impl Controls {
                     bindings.push(xr::Binding::new(&preview_button, b));
                     let a = instance.string_to_path("/user/hand/right/input/a/click")?;
                     bindings.push(xr::Binding::new(&palette_button, a));
+                    #[cfg(target_os = "linux")]
+                    if profile == frame_controller::PROFILE {
+                        for (action, path) in [
+                            (&inventory_button, frame_controller::INVENTORY),
+                            (&pause_button, frame_controller::PAUSE),
+                        ] {
+                            bindings.push(xr::Binding::new(action, instance.string_to_path(path)?));
+                        }
+                        match instance.suggest_interaction_profile_bindings(profile_path, &bindings)
+                        {
+                            Ok(()) => frame_profile = Some(profile_path),
+                            Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                                info(format_args!(
+                                    "Steam Frame profile rejected; keeping compatibility bindings"
+                                ));
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                        continue;
+                    }
                     let x = instance.string_to_path("/user/hand/left/input/x/click")?;
                     bindings.push(xr::Binding::new(&inventory_button, x));
                     let y = instance.string_to_path("/user/hand/left/input/y/click")?;
@@ -1207,6 +1261,8 @@ impl Controls {
             inventory_button,
             #[cfg(feature = "horizon-mesh-probe")]
             pause_button,
+            #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+            frame_profile,
             users,
             spaces,
             #[cfg(feature = "horizon-world-probe")]
@@ -1216,6 +1272,19 @@ impl Controls {
             #[cfg(feature = "horizon-world-probe")]
             aim_spaces,
         })
+    }
+
+    #[cfg(all(feature = "horizon-mesh-probe", target_os = "linux"))]
+    fn pause_hint(&self, session: &xr::Session<xr::Vulkan>) -> &'static str {
+        if self.frame_profile.is_some_and(|frame| {
+            session
+                .current_interaction_profile(self.users[0])
+                .is_ok_and(|active| active == frame)
+        }) {
+            "VIEW POUR REPRENDRE"
+        } else {
+            "Y POUR REPRENDRE"
+        }
     }
 
     fn sample(

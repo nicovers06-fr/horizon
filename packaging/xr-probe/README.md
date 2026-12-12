@@ -719,3 +719,14 @@ window is the last 480 intervals (at least 30 before showing numbers).
 It excludes paused and background time and resets on scene change or resume.
 It measures application pacing, not panel refresh, GPU time or compositor
 reprojection. No record is stored or sent, and no PC or ADB is needed.
+
+### Native Steam Frame actions (Linux ARM64 only)
+
+When the [Steam Frame OpenXR extension](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
+is advertised, the standalone Linux build suggests native bindings.
+Left D-pad down opens the inventory or targeted workbench, and left View
+pauses or resumes. Right A cycles the hotbar, B switches terrain, both
+thumbsticks retain locomotion/turning, and the triggers retain placement
+and breaking. The pause card consults the active left-hand profile, not the
+headset model. Other runtimes retain their previous compatibility bindings.
+No Android control or save change. A device smoke test is still required.

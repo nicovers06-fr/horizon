@@ -76,7 +76,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec4f };
             quad(corners.map(|p| panel.wrist.point(p)), color);
         };
         if panel.paused {
-            crate::pause_panel::paint("Y POUR REPRENDRE", panel.stats, &mut paint);
+            #[cfg(target_os = "linux")]
+            let hint = panel.resume_hint;
+            #[cfg(not(target_os = "linux"))]
+            let hint = "Y POUR REPRENDRE";
+            crate::pause_panel::paint(hint, panel.stats, &mut paint);
         } else if inventory.open {
             inventory.panel(panel.hover, panel.cursor, &mut paint);
         } else {
