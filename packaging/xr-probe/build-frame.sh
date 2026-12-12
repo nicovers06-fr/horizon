@@ -12,7 +12,13 @@ cat > "$work/link" <<'SH'
 #!/bin/sh
 exec zig cc -target aarch64-linux-gnu.2.31 "$@"
 SH
-chmod +x "$work/link"
+cat > "$work/ar" <<'SH'
+#!/bin/sh
+exec zig ar "$@"
+SH
+chmod +x "$work/link" "$work/ar"
+export CC_aarch64_unknown_linux_gnu="$work/link"
+export AR_aarch64_unknown_linux_gnu="$work/ar"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$work/link"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$CARGO_TARGET_DIR/zig-cache}"
@@ -20,7 +26,10 @@ export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$CARGO_TARGET_DIR/zig-cache
 export RUSTFLAGS="${RUSTFLAGS:-} -C linker-flavor=gcc"
 args=()
 exe=horizon-xr-probe-arm64
-if [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-chunk-probe)
+  exe=horizon-xr-chunks-arm64
+elif [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-world-probe)
   exe=horizon-xr-world-arm64
 elif [[ ${XR_HORIZON_TERRAIN_PROBE:-0} == 1 ]]; then

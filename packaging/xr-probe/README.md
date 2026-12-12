@@ -148,3 +148,30 @@ use the ARM64 executable `horizon-xr-world-arm64`.
 The world is an original small in-memory test arena, with no external assets
 or downloads. The renderer uses Horizon's terrain shader; this is not yet a
 Java world, chunk streaming, the desktop game loop, persistence or multiplayer.
+
+## XR-03b: persistent world using Horizon chunks
+
+```bash
+XR_HORIZON_CHUNK_PROBE=1 ./android/build-apk.sh out
+XR_HORIZON_CHUNK_PROBE=1 ./build-frame.sh out
+cargo +1.95.0 test --locked --features horizon-chunk-probe
+```
+
+Update **Horizon XR World** with version 4. Controls and arena are the same:
+this build's visible difference is that blocks placed or removed remain after
+closing and reopening the application. Changes made in the older in-memory
+build cannot be recovered. Try placing one block, closing the app from the
+Quest menu, and reopening it to see the same block.
+
+The arena now uses `horizon-core` block/chunk addressing,
+`horizon-world` paletted sections and its real Anvil/NBT region codec.
+The bounded arena contains four signed-coordinate chunk columns. Each
+accepted edit queues the changed column for background saving; orderly
+shutdown drains the writer. On Android saves live in private app storage;
+on Linux in `${XDG_DATA_HOME:-$HOME/.local/share}/horizon-xr-world/region`.
+An exclusive session lock prevents concurrent writes. Invalid chunks are
+not overwritten by a fallback world.
+
+The four columns are kept resident and rendered with the XR arena mesher
+and Horizon terrain shader; no general Java save import, infinite chunks,
+server, or full Horizon client loop is enabled yet.

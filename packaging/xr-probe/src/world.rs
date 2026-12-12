@@ -1,5 +1,6 @@
 //! Bounded standalone playtest of XR input and the Horizon terrain renderer.
-//! This is an original in-memory arena, not the desktop game's save format.
+//! Original arena; the chunk build persists it with Horizon's region codec.
+#[cfg(not(feature = "horizon-chunk-probe"))]
 use std::collections::BTreeMap;
 
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
@@ -12,12 +13,44 @@ const X: std::ops::RangeInclusive<i32> = -6..=6;
 const Z: std::ops::RangeInclusive<i32> = -13..=3;
 const Y: std::ops::RangeInclusive<i32> = -1..=4;
 
-#[derive(Default)]
+#[cfg_attr(not(feature = "horizon-chunk-probe"), derive(Default))]
 pub(crate) struct Arena {
+    #[cfg(not(feature = "horizon-chunk-probe"))]
     changes: BTreeMap<[i32; 3], Option<u16>>,
+    #[cfg(feature = "horizon-chunk-probe")]
+    grid: crate::chunks::Grid,
+    #[cfg(feature = "horizon-chunk-probe")]
+    writer: Option<crate::chunks::Writer>,
+}
+
+#[cfg(feature = "horizon-chunk-probe")]
+impl Default for Arena {
+    fn default() -> Self {
+        let mut grid = crate::chunks::Grid::new();
+        for x in X {
+            for y in Y {
+                for z in Z {
+                    if let Some(material) = Self::base([x, y, z]) {
+                        grid.set([x, y, z], Some(material))
+                            .expect("fixed arena palette and bounds");
+                    }
+                }
+            }
+        }
+        Self { grid, writer: None }
+    }
 }
 
 impl Arena {
+    #[cfg(feature = "horizon-chunk-probe")]
+    pub(crate) fn load(&mut self, path: std::path::PathBuf) -> anyhow::Result<()> {
+        // Acquire the writer's exclusive lock before reading any existing chunks.
+        let writer = crate::chunks::Writer::start(path.clone())?;
+        self.grid.load(&path)?;
+        self.writer = Some(writer);
+        Ok(())
+    }
+
     pub(crate) fn mesh(&self) -> Vec<u8> {
         crate::terrain::mesh_from(X, Y, Z, BLOCK, |p| self.voxel(p))
     }
@@ -26,9 +59,18 @@ impl Arena {
         if !X.contains(&x) || !Y.contains(&y) || !Z.contains(&z) {
             return None;
         }
-        if let Some(&v) = self.changes.get(&p) {
-            return v;
+        #[cfg(not(feature = "horizon-chunk-probe"))]
+        {
+            if let Some(&v) = self.changes.get(&p) {
+                return v;
+            }
+            Self::base(p)
         }
+        #[cfg(feature = "horizon-chunk-probe")]
+        self.grid.get(p)
+    }
+
+    fn base([x, y, z]: [i32; 3]) -> Option<u16> {
         // Keep the walkable floor intact; the pattern and pillars act as reference points.
         if y == -1 {
             return Some(if x == -1 || x == 0 {
@@ -127,26 +169,39 @@ impl Arena {
             {
                 return false;
             }
-            // Never place a block through the player. Use the same collision predicate.
-            let previous = self.changes.insert(p, Some(3));
+            // Never place a block through the player. Apply and roll back
+            // against the same collision predicate; only queue accepted edits.
+            let previous = self.voxel(p);
+            self.set(p, Some(3));
             if !self.clear(head) {
-                match previous {
-                    Some(value) => {
-                        self.changes.insert(p, value);
-                    }
-                    None => {
-                        self.changes.remove(&p);
-                    }
-                }
+                self.set(p, previous);
                 return false;
             }
+            self.persist(p);
         } else {
             if hit.cell[1] < 0 {
                 return false;
-            } // Immutable floor.
-            self.changes.insert(hit.cell, None);
+            }
+            self.set(hit.cell, None);
+            self.persist(hit.cell);
         }
         true
+    }
+
+    fn set(&mut self, p: [i32; 3], value: Option<u16>) {
+        #[cfg(not(feature = "horizon-chunk-probe"))]
+        self.changes.insert(p, value);
+        #[cfg(feature = "horizon-chunk-probe")]
+        self.grid.set(p, value).expect("validated XR edit");
+    }
+
+    fn persist(&self, _p: [i32; 3]) {
+        #[cfg(feature = "horizon-chunk-probe")]
+        if let Some(writer) = &self.writer
+            && let Some((key, chunk)) = self.grid.snapshot(_p)
+        {
+            writer.enqueue(key, chunk);
+        }
     }
 
     pub(crate) fn center(cell: [i32; 3]) -> Vec3 {
@@ -297,6 +352,37 @@ mod tests {
             false,
         );
         assert_eq!(at, p.transform().transform_point3(Vec3::ZERO));
+    }
+
+    #[cfg(feature = "horizon-chunk-probe")]
+    #[test]
+    fn player_edits_reload_into_the_world_and_change_the_rendered_mesh() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-xr-arena-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let saved_mesh = {
+            let mut arena = Arena::default();
+            arena.load(dir.clone()).unwrap();
+            let initial = arena.mesh();
+            let hit = arena.hit(Vec3::new(-1.5, 0., -0.5), Vec3::NEG_Z).unwrap();
+            assert!(arena.edit(hit, false, Vec3::ZERO));
+            let hit = arena.hit(Vec3::new(1.5, 0., 0.), Vec3::NEG_Y).unwrap();
+            assert!(arena.edit(hit, true, Vec3::ZERO));
+            let after = arena.mesh();
+            assert_ne!(initial, after);
+            after
+        };
+        let mut reloaded = Arena::default();
+        reloaded.load(dir.clone()).unwrap();
+        assert_eq!(reloaded.mesh(), saved_mesh);
+        assert!(Arena::default().load(dir.clone()).is_err());
+        drop(reloaded);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

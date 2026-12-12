@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
+#[cfg(feature = "horizon-chunk-probe")]
+mod chunks;
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 mod math;
@@ -35,7 +37,11 @@ fn info(message: std::fmt::Arguments<'_>) {
 }
 
 /// Runs a native OpenXR session; the host checks its lifecycle between frames.
-pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
+pub fn run(
+    platform: &Platform,
+    mut stop: impl FnMut() -> bool,
+    #[cfg(feature = "horizon-chunk-probe")] save: std::path::PathBuf,
+) -> Result<()> {
     // SAFETY: the installed OpenXR loader has the API ABI; Android host passes the live VM/activity.
     let entry = unsafe { xr::Entry::load(platform) }.context("load platform OpenXR loader")?;
     let available = entry
@@ -100,7 +106,13 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
     #[cfg(feature = "horizon-world-probe")]
-    pass.set_world_mesh(&arena.mesh());
+    {
+        #[cfg(feature = "horizon-chunk-probe")]
+        arena
+            .load(save)
+            .context("open the private Horizon XR world")?;
+        pass.set_world_mesh(&arena.mesh());
+    }
     #[cfg(feature = "horizon-render-probe")]
     info(format_args!(
         "XR-02: Horizon world lines on OpenXR Vulkan queue"
@@ -675,14 +687,27 @@ fn android_main(app: android_activity::AndroidApp) {
         xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
     };
     let mut destroyed = false;
-    let result = run(&platform, || {
-        app.poll_events(Some(Duration::ZERO), |event| {
-            if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
-                destroyed = true;
-            }
-        });
-        destroyed
-    });
+    #[cfg(feature = "horizon-chunk-probe")]
+    let Some(save) = app
+        .internal_data_path()
+        .map(|dir| dir.join("horizon-xr-world").join("region"))
+    else {
+        log::error!("Android did not provide private storage for the XR world");
+        return;
+    };
+    let result = run(
+        &platform,
+        || {
+            app.poll_events(Some(Duration::ZERO), |event| {
+                if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
+                    destroyed = true;
+                }
+            });
+            destroyed
+        },
+        #[cfg(feature = "horizon-chunk-probe")]
+        save,
+    );
     if let Err(error) = result {
         log::error!("{error:#}");
     }

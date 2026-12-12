@@ -84,3 +84,17 @@ fixture, not the Java world's terrain or the full Horizon game.
 Next: validate controls on hardware, then connect a proper chunk loader and
 gameplay state, with local saves and the asset preparation path tracked
 separately.
+
+## XR-03b checkpoint: real chunk storage and saves
+
+Nicolas confirms XR-03a's controls on a physical Quest 3. XR-03b replaces
+the arena's in-memory edit overlay with real Horizon block positions,
+paletted sections, and durable Anvil region saves. The test only loads its
+four known columns, not arbitrary desktop worlds. Each accepted edit
+coalesces a chunk snapshot to a background writer, which uses the codec's
+durable sync and drains on normal shutdown.
+
+The game renderer bridge is unchanged; fixture meshing still uses the
+terrain ABI and not Horizon's registry-driven chunk mesher. No general
+world streaming or imports are claimed. Next: connect the engine's full
+chunk/mesh and runtime paths rather than extrapolating from the fixed arena.

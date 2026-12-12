@@ -8,13 +8,15 @@ ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.3.13750724}"
 tools="${ANDROID_BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
 platform="${ANDROID_PLATFORM_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}"
 ndk_clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+ndk_ar="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
 export CC_aarch64_linux_android="$ndk_clang"
+export AR_aarch64_linux_android="$ndk_ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_clang"
 # Don't inherit the desktop workspace's unstable rustc options.
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 [[ $CARGO_TARGET_DIR = /* ]] || { echo "CARGO_TARGET_DIR must be absolute" >&2; exit 1; }
-for tool in "$ndk_clang" "$tools/aapt2" "$tools/zipalign" "$tools/apksigner"; do
+for tool in "$ndk_clang" "$ndk_ar" "$tools/aapt2" "$tools/zipalign" "$tools/apksigner"; do
   [[ -x $tool ]] || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 [[ -f $platform ]] || { echo "Missing Android platform: $platform" >&2; exit 1; }
@@ -28,7 +30,15 @@ cd "$root"
 args=()
 manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
-if [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-chunk-probe)
+  manifest="$work/AndroidManifest.xml"
+  sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
+      -e 's/Horizon XR Probe/Horizon XR World/' \
+      -e 's/versionCode="1"/versionCode="4"/' \
+      -e 's/versionName="0.1.0"/versionName="0.4.0"/' "$root/android/AndroidManifest.xml" > "$manifest"
+  apk=horizon-xr-chunks-debug.apk
+elif [[ ${XR_HORIZON_WORLD_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-world-probe)
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \

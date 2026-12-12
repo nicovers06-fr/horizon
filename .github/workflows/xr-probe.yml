@@ -9,6 +9,10 @@ on:
       - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
+      - crates/horizon-core/**
+      - crates/horizon-world/**
+      - crates/horizon-assets/**
+      - crates/horizon-threads/**
       - third_party/wgpu-hal/**
       - third_party/naga/**
       - .github/workflows/xr-probe.yml
@@ -19,6 +23,10 @@ on:
       - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
+      - crates/horizon-core/**
+      - crates/horizon-world/**
+      - crates/horizon-assets/**
+      - crates/horizon-threads/**
       - third_party/wgpu-hal/**
       - third_party/naga/**
       - .github/workflows/xr-probe.yml
@@ -30,6 +38,9 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -46,6 +57,8 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-terrain-probe
           cargo +1.95.0 clippy --locked --all-targets --features horizon-world-probe -- -D warnings
           cargo +1.95.0 test --locked --features horizon-world-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-chunk-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-chunk-probe
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |
@@ -60,6 +73,7 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-render-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-terrain-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-world-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-chunk-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           if grep -Eq 'Validation Error|VUID-' "$RUNNER_TEMP/xr-vulkan.log"; then exit 1; fi
   packages:
     runs-on: ubuntu-24.04
@@ -98,16 +112,16 @@ jobs:
             out/horizon-xr-probe-arm64
           if-no-files-found: error
 
-      - name: Build XR world playtest
+      - name: Build XR world with chunk saves
         env:
-          XR_HORIZON_WORLD_PROBE: '1'
+          XR_HORIZON_CHUNK_PROBE: '1'
         run: |
           packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
           packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-native-xr-world-probe
+          name: horizon-native-xr-chunk-probe
           path: |
-            out/horizon-xr-world-debug.apk
-            out/horizon-xr-world-arm64
+            out/horizon-xr-chunks-debug.apk
+            out/horizon-xr-chunks-arm64
           if-no-files-found: error
