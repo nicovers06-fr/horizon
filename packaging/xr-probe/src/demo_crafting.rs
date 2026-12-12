@@ -55,21 +55,26 @@ pub(crate) fn workbench(grid: &[Option<Stack>], width: usize) -> Option<([usize;
     None
 }
 
-/// Three planks in any one horizontal row of the workbench, no extras.
-pub(crate) fn oak_slabs(grid: &[Option<Stack>], width: usize) -> Option<([usize; 3], Stack)> {
+/// Three matching planks or stone blocks in any one horizontal row of the workbench, no extras.
+pub(crate) fn slabs(grid: &[Option<Stack>], width: usize) -> Option<([usize; 3], Stack)> {
     if width != 3 || grid.iter().flatten().count() != 3 {
         return None;
     }
     for (row, cells) in grid.chunks_exact(3).enumerate() {
+        let output = match cells[0].map(|s| s.block) {
+            Some(Block::OakPlanks) => Block::OakSlab,
+            Some(Block::Stone) => Block::StoneSlab,
+            _ => continue,
+        };
         if cells
             .iter()
-            .all(|s| s.is_some_and(|s| s.block == Block::OakPlanks))
+            .all(|s| s.map(|s| s.block) == cells[0].map(|s| s.block))
         {
             let at = row * 3;
             return Some((
                 [at, at + 1, at + 2],
                 Stack {
-                    block: Block::OakSlab,
+                    block: output,
                     count: 6,
                 },
             ));

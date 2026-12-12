@@ -4,9 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
     build_palette::Block,
-    demo_crafting::{
-        BENCH_INPUT, CAPACITY, INPUT, RESULT, Stack, oak_planks, oak_slabs, workbench,
-    },
+    demo_crafting::{BENCH_INPUT, CAPACITY, INPUT, RESULT, Stack, oak_planks, slabs, workbench},
     inventory_save::{Snapshot, Store},
 };
 use anyhow::Context;
@@ -283,6 +281,7 @@ impl Inventory {
                     Block::Grass => ["grass block", "bloc herbe", "minecraft:grass_block"],
                     Block::OakLog => ["oak log", "buche de chene", "minecraft:oak_log"],
                     Block::OakPlanks => ["oak planks", "planches de chene", "minecraft:oak_planks"],
+                    Block::StoneSlab => ["stone slab", "dalle de pierre", "minecraft:stone_slab"],
                     Block::OakSlab => ["oak slab", "dalle de chene", "minecraft:oak_slab"],
                     Block::CraftingTable => {
                         ["crafting table", "etabli", "minecraft:crafting_table"]
@@ -471,7 +470,7 @@ impl Inventory {
         if let Some((slot, output)) = oak_planks(grid) {
             return Some(([Some(slot + offset), None, None, None], output));
         }
-        if let Some((slots, output)) = oak_slabs(grid, width) {
+        if let Some((slots, output)) = slabs(grid, width) {
             return Some((
                 [
                     Some(slots[0] + offset),
@@ -884,7 +883,7 @@ pub(crate) fn slot_art(
 
 fn item(at: Vec2, size: f32, block: Block, emit: &mut impl FnMut(Vec2, Vec2, [f32; 4])) {
     let [r, g, b, a] = block.color();
-    if block == Block::OakSlab {
+    if matches!(block, Block::OakSlab | Block::StoneSlab) {
         let at = at + Vec2::Y * size * 0.30;
         emit(
             at,
@@ -1455,6 +1454,50 @@ mod tests {
             })
         );
         assert_eq!(i.bench[3..6], [Some(Stack::one(Block::OakPlanks)); 3]);
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bench_crafts_six_stone_slabs_and_reloads_the_equipped_stack() {
+        let root = kit_test_dir("stone-slabs");
+        let regions = root.join("region");
+        let mut i = Inventory::with_storage(Some(&regions));
+        i.open_table();
+        let stone = Stack {
+            block: Block::Stone,
+            count: 2,
+        };
+        i.bench[6..9].fill(Some(stone));
+        i.bench[7] = Some(Stack::one(Block::OakPlanks));
+        assert!(i.recipe().is_none(), "stone and wood cannot be mixed");
+        i.bench[7] = Some(stone);
+
+        let result = i.at(table_slot_min(RESULT) + Vec2::splat(8.)).unwrap();
+        i.press(result);
+        assert_eq!(i.bench[6..9], [Some(Stack::one(Block::Stone)); 3]);
+        i.press(8);
+        i.toggle();
+        let wrist = Wrist::from_grip(
+            Mat4::from_translation(Vec3::new(-0.2, 1.2, -0.5)),
+            Vec3::new(0., 1.7, 0.),
+        )
+        .unwrap();
+        let origin = Vec3::new(0.25, 1.4, -0.25);
+        let target = wrist.point(wrist_bar_slot(8) + Vec2::splat(9.));
+        let aim = Mat4::look_at_rh(origin, target, Vec3::Y).inverse();
+        VrPanel::hotbar(wrist, Some(aim), true, &mut i);
+        drop(i);
+
+        let i = Inventory::with_storage(Some(&regions));
+        assert_eq!(i.block(), Some(Block::StoneSlab));
+        assert_eq!(
+            i.hotbar[8],
+            Some(Stack {
+                block: Block::StoneSlab,
+                count: 6
+            })
+        );
         drop(i);
         std::fs::remove_dir_all(root).unwrap();
     }

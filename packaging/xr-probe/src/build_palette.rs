@@ -9,6 +9,7 @@ pub(crate) enum Block {
     OakPlanks,
     CraftingTable,
     OakSlab,
+    StoneSlab,
 }
 
 impl Block {
@@ -25,12 +26,14 @@ impl Block {
             Self::CraftingTable => CRAFTING_TABLE,
             Self::OakSlab if axis == 1 && face_sign < 0 => crate::preview_shapes::OAK_SLAB_TOP,
             Self::OakSlab => crate::preview_shapes::OAK_SLAB_BOTTOM,
+            Self::StoneSlab if axis == 1 && face_sign < 0 => crate::preview_shapes::SLAB_TOP,
+            Self::StoneSlab => crate::preview_shapes::SLAB_BOTTOM,
         }
     }
 
     pub(crate) const fn color(self) -> [f32; 4] {
         match self {
-            Self::Stone => [0.73, 0.77, 0.83, 1.],
+            Self::Stone | Self::StoneSlab => [0.73, 0.77, 0.83, 1.],
             Self::Dirt => [0.73, 0.46, 0.23, 1.],
             Self::Grass => [0.35, 0.90, 0.41, 1.],
             Self::OakLog => [0.76, 0.52, 0.28, 1.],

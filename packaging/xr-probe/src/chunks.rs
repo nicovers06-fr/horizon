@@ -34,7 +34,7 @@ pub(crate) struct Grid {
     chunks: HashMap<ChunkPos, Sections>,
     tags: [Tag; 4],
     #[cfg(feature = "horizon-mesh-probe")]
-    wood: [Tag; crate::preview_registry::WOOD.len()],
+    extra: [Tag; crate::preview_registry::EXTRA_MATERIALS.len()],
 }
 
 impl Grid {
@@ -42,7 +42,7 @@ impl Grid {
         Self {
             chunks: HashMap::new(),
             #[cfg(feature = "horizon-mesh-probe")]
-            wood: crate::preview_registry::WOOD.map(crate::preview_registry::wood_tag),
+            extra: crate::preview_registry::EXTRA_MATERIALS.map(crate::preview_registry::extra_tag),
             tags: BLOCKS.map(|name| {
                 BlockState {
                     name: name.into(),
@@ -67,10 +67,10 @@ impl Grid {
             Some(3) => Some(3),
             #[cfg(feature = "horizon-mesh-probe")]
             None => self
-                .wood
+                .extra
                 .iter()
                 .position(|item| item == tag)
-                .map(|i| crate::preview_registry::WOOD[i]),
+                .map(|i| crate::preview_registry::EXTRA_MATERIALS[i]),
             _ => None,
         }
     }
@@ -85,7 +85,7 @@ impl Grid {
             Some(3) => &self.tags[3],
             #[cfg(feature = "horizon-mesh-probe")]
             Some(material) => {
-                &self.wood[crate::preview_registry::WOOD
+                &self.extra[crate::preview_registry::EXTRA_MATERIALS
                     .iter()
                     .position(|&id| id == material)
                     .context("unsupported XR arena material")?]
@@ -170,7 +170,7 @@ impl Grid {
                 let material = section.get(i)?;
                 let supported = self.tags.contains(material);
                 #[cfg(feature = "horizon-mesh-probe")]
-                let supported = supported || self.wood.contains(material);
+                let supported = supported || self.extra.contains(material);
                 ensure!(supported, "unsupported block in XR arena save");
                 // The original floor is an invariant, even after reloading edited chunks.
                 if *y == -1 && i >> 8 == 15 {

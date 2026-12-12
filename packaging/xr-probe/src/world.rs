@@ -1429,6 +1429,43 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn stone_slab_stays_a_half_block_after_arena_reload() {
+        use crate::preview_shapes::{SLAB_BOTTOM, SLAB_TOP, solid};
+        let root = demo_test_dir("arena-stone-slab");
+        let cases = [
+            ([2, 0, 0], [2, -1, 0], SLAB_BOTTOM),
+            ([2, 1, 1], [2, 2, 1], SLAB_TOP),
+        ];
+        {
+            let mut arena = Arena::default();
+            arena.load(root.clone()).unwrap();
+            arena.select_build_block(Block::StoneSlab);
+            for (place, against, id) in cases {
+                assert!(arena.edit(
+                    Hit {
+                        cell: against,
+                        prior: Some(place)
+                    },
+                    true,
+                    Vec3::new(-1.5, 0., 0.5)
+                ));
+                assert_eq!(arena.voxel(place), Some(id));
+            }
+        }
+        let mut arena = Arena::default();
+        arena.load(root.clone()).unwrap();
+        for (place, _, id) in cases {
+            assert_eq!(arena.voxel(place), Some(id));
+            let [x, y, z] = place.map(|n| 2 * n);
+            assert_eq!(solid([x, y, z], |p| arena.voxel(p)), id == SLAB_BOTTOM);
+            assert_eq!(solid([x, y + 1, z], |p| arena.voxel(p)), id == SLAB_TOP);
+        }
+        drop(arena);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(feature = "horizon-chunk-probe")]
     #[test]
     fn corrupt_region_leaves_the_temporary_arena_playable_and_original_bytes_untouched() {

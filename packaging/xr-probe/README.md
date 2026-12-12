@@ -684,3 +684,11 @@ a slot in the compact hotbar and press the right trigger to equip it. The
 selected slot is outlined; the panel consumes the trigger instead of mining
 through it. Left X still opens the full inventory to fill the hotbar, and
 right A still cycles occupied slots. Phone controls and saves are unchanged.
+
+### 0.25.5: Craft stone slabs
+
+At a placed crafting table, put three ordinary stone blocks in one horizontal
+row to craft six stone slabs. Keep the other six slots empty and move the
+result to the hotbar. Stone slabs use the same upper/lower placement controls
+as oak slabs. Existing worlds and inventories still load; inventories or demo
+worlds containing newly crafted stone slabs require this version or later.

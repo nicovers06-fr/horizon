@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    preview_shapes::{OAK_SLAB_BOTTOM, OAK_SLAB_TOP},
+    preview_shapes::{OAK_SLAB_BOTTOM, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP},
     private_save,
 };
 use anyhow::{Context, Result, ensure};
@@ -19,6 +19,7 @@ const V2: &[u8; 8] = b"HZDEMO02";
 const V3: &[u8; 8] = b"HZDEMO03";
 const V4: &[u8; 8] = b"HZDEMO04";
 const V5: &[u8; 8] = b"HZDEMO05";
+const V6: &[u8; 8] = b"HZDEMO06";
 const HEADER: usize = V1.len() + 4;
 // Keep the original file path; the header identifies its encoding.
 const RECORD: usize = 13;
@@ -53,10 +54,21 @@ impl Store {
     pub(crate) fn commit(&self, edits: &Edits) -> Result<()> {
         ensure!(edits.len() <= MAX_EDITS, "too many generated demo edits");
         let mut bytes = Vec::with_capacity(HEADER + edits.len() * RECORD);
-        use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS, WOOD};
-        let uses_wood = edits.values().flatten().any(|id| WOOD.contains(id));
+        use crate::preview_registry::{
+            CRAFTING_TABLE, EXTRA_MATERIALS, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS,
+        };
+        let uses_extra = edits
+            .values()
+            .flatten()
+            .any(|id| EXTRA_MATERIALS.contains(id));
         bytes.extend_from_slice(
             if edits
+                .values()
+                .flatten()
+                .any(|id| matches!(*id, SLAB_BOTTOM | SLAB_TOP))
+            {
+                V6
+            } else if edits
                 .values()
                 .flatten()
                 .any(|id| matches!(*id, OAK_SLAB_BOTTOM | OAK_SLAB_TOP))
@@ -64,7 +76,7 @@ impl Store {
                 V5
             } else if edits.values().any(|&v| v == Some(CRAFTING_TABLE)) {
                 V4
-            } else if uses_wood {
+            } else if uses_extra {
                 V3
             } else {
                 V2
@@ -87,6 +99,8 @@ impl Store {
                 Some(CRAFTING_TABLE) => 8,
                 Some(OAK_SLAB_BOTTOM) => 9,
                 Some(OAK_SLAB_TOP) => 10,
+                Some(SLAB_BOTTOM) => 11,
+                Some(SLAB_TOP) => 12,
                 _ => anyhow::bail!("unsupported generated demo edit material"),
             });
         }
@@ -101,11 +115,13 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
                 || bytes.starts_with(V2)
                 || bytes.starts_with(V3)
                 || bytes.starts_with(V4)
-                || bytes.starts_with(V5)),
+                || bytes.starts_with(V5)
+                || bytes.starts_with(V6)),
         "unknown or oversized generated demo save"
     );
     use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
-    let v5 = bytes.starts_with(V5);
+    let v6 = bytes.starts_with(V6);
+    let v5 = v6 || bytes.starts_with(V5);
     let v4 = v5 || bytes.starts_with(V4);
     let v3 = v4 || bytes.starts_with(V3);
     let v2_or_later = v3 || bytes.starts_with(V2);
@@ -137,6 +153,8 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
             8 if v4 => Some(CRAFTING_TABLE),
             9 if v5 => Some(OAK_SLAB_BOTTOM),
             10 if v5 => Some(OAK_SLAB_TOP),
+            11 if v6 => Some(SLAB_BOTTOM),
+            12 if v6 => Some(SLAB_TOP),
             _ => anyhow::bail!("unknown generated demo edit material"),
         };
         ensure!(
@@ -167,6 +185,8 @@ mod tests {
             ([1, 0, 0], Some(crate::preview_registry::CRAFTING_TABLE)),
             ([2, 0, 0], Some(OAK_SLAB_BOTTOM)),
             ([3, 0, 0], Some(OAK_SLAB_TOP)),
+            ([4, 0, 0], Some(SLAB_BOTTOM)),
+            ([5, 0, 0], Some(SLAB_TOP)),
         ]);
         store.commit(&edits).unwrap();
         drop(store);

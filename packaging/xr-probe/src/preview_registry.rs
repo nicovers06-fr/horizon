@@ -24,7 +24,7 @@ pub(crate) const PLANK_SPRITE: u16 = 6;
 pub(crate) const CRAFTING_TABLE: u16 = 8;
 pub(crate) const TABLE_TOP: u16 = 7;
 pub(crate) const TABLE_SIDE: u16 = 8;
-pub(crate) const WOOD: [u16; 7] = [
+pub(crate) const EXTRA_MATERIALS: [u16; 9] = [
     LOG_Y,
     LOG_X,
     LOG_Z,
@@ -32,9 +32,11 @@ pub(crate) const WOOD: [u16; 7] = [
     CRAFTING_TABLE,
     OAK_SLAB_BOTTOM,
     OAK_SLAB_TOP,
+    SLAB_BOTTOM,
+    SLAB_TOP,
 ];
 
-pub(crate) fn wood_tag(material: u16) -> Tag {
+pub(crate) fn extra_tag(material: u16) -> Tag {
     let (name, props): (_, &[(&str, &str)]) = match material {
         LOG_Y => ("minecraft:oak_log", &[("axis", "y")]),
         LOG_X => ("minecraft:oak_log", &[("axis", "x")]),
@@ -49,7 +51,15 @@ pub(crate) fn wood_tag(material: u16) -> Tag {
             "minecraft:oak_slab",
             &[("type", "top"), ("waterlogged", "false")],
         ),
-        _ => unreachable!("only declared wood materials have tags"),
+        SLAB_BOTTOM => (
+            "minecraft:stone_slab",
+            &[("type", "bottom"), ("waterlogged", "false")],
+        ),
+        SLAB_TOP => (
+            "minecraft:stone_slab",
+            &[("type", "top"), ("waterlogged", "false")],
+        ),
+        _ => unreachable!("only declared extra materials have tags"),
     };
     let descriptor = BlockState {
         name: name.into(),
@@ -59,8 +69,13 @@ pub(crate) fn wood_tag(material: u16) -> Tag {
             .collect(),
     };
     let registry = registry();
-    let id = registry.resolve(&descriptor).expect("known XR wood state");
-    registry.state(id).expect("resolved XR wood state").to_nbt()
+    let id = registry
+        .resolve(&descriptor)
+        .expect("known XR material state");
+    registry
+        .state(id)
+        .expect("resolved XR material state")
+        .to_nbt()
 }
 
 pub(crate) fn registry() -> &'static BlockRegistry {

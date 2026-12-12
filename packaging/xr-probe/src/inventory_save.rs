@@ -16,6 +16,7 @@ const V2: &[u8; 8] = b"HZKIT002";
 const V3: &[u8; 8] = b"HZKIT003";
 const V4: &[u8; 8] = b"HZKIT004";
 const V5: &[u8; 8] = b"HZKIT005";
+const V6: &[u8; 8] = b"HZKIT006";
 const FILE: &str = "inventory.bin";
 const TEMP: &str = "inventory.tmp";
 const HEADER: usize = V1.len() + 1;
@@ -67,7 +68,17 @@ impl Store {
             .clone()
             .flatten()
             .any(|stack| stack.block == Block::OakSlab);
-        bytes[..V1.len()].copy_from_slice(if uses_slabs { V5 } else { V4 });
+        let uses_stone_slabs = slots
+            .clone()
+            .flatten()
+            .any(|stack| stack.block == Block::StoneSlab);
+        bytes[..V1.len()].copy_from_slice(if uses_stone_slabs {
+            V6
+        } else if uses_slabs {
+            V5
+        } else {
+            V4
+        });
         bytes[V1.len()] = snapshot.active as u8;
         for (pair, slot) in bytes[HEADER..].chunks_exact_mut(2).zip(slots) {
             if let Some(stack) = slot {
@@ -83,6 +94,7 @@ impl Store {
                     Block::OakPlanks => 5,
                     Block::CraftingTable => 6,
                     Block::OakSlab => 7,
+                    Block::StoneSlab => 8,
                 };
                 pair[1] = stack.count;
             }
@@ -92,7 +104,8 @@ impl Store {
 }
 
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
-    let v5 = bytes.starts_with(V5);
+    let v6 = bytes.starts_with(V6);
+    let v5 = v6 || bytes.starts_with(V5);
     let v4 = v5 || bytes.starts_with(V4);
     let v3 = bytes.starts_with(V3);
     let v2 = bytes.starts_with(V2);
@@ -131,6 +144,7 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
             5 if v2 || v3 || v4 => Block::OakPlanks,
             6 if v4 => Block::CraftingTable,
             7 if v5 => Block::OakSlab,
+            8 if v6 => Block::StoneSlab,
             _ => anyhow::bail!("unknown creative inventory item"),
         };
         ensure!(
