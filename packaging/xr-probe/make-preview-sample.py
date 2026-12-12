@@ -154,17 +154,19 @@ def main():
     parser.add_argument("--stream", action="store_true", help="generate the full seven-row Anvil trail")
     parser.add_argument("--import-zip", action="store_true", help="write a distinctive headset import ZIP")
     parser.add_argument("--grid-zip", action="store_true", help="write a two-axis import ZIP")
+    parser.add_argument("--editable-grid-zip", action="store_true", help="write an opt-in editable test ZIP")
     parser.add_argument("--relief-zip", action="store_true", help="write a multi-section valley preview ZIP")
     parser.add_argument("--sides", action="store_true", help="generate the bundled lateral chunks in Rust")
     args = parser.parse_args()
-    if sum((args.rust, args.stream, args.import_zip, args.grid_zip, args.relief_zip, args.sides)) > 1:
+    if sum((args.rust, args.stream, args.import_zip, args.grid_zip, args.editable_grid_zip, args.relief_zip, args.sides)) > 1:
         parser.error("select only one output mode")
     version_file = Path(__file__).resolve().parents[2] / "crates/horizon-core/src/version.rs"
     version = int(re.search(r"pub const DATA_VERSION: i32 = (\d+);", version_file.read_text())[1])
     out = args.destination
-    if args.grid_zip or args.relief_zip:
+    if args.grid_zip or args.editable_grid_zip or args.relief_zip:
         with zipfile.ZipFile(out, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("horizon-preview.txt", "horizon-anvil-preview-v1\n")
+            format_marker = "horizon-anvil-editable-v1\n" if args.editable_grid_zip else "horizon-anvil-preview-v1\n"
+            archive.writestr("horizon-preview.txt", format_marker)
             archive.writestr("origin.txt", "0 64 0 5 5 -9 20\n" if args.relief_zip else "0 64 0 5 5\n")
             for rx, xs in ((-1, range(-2, 0)), (0, range(0, 3))):
                 for rz, zs in ((-1, range(-2, 0)), (0, range(0, 3))):

@@ -2,7 +2,7 @@
 use std::{fs::File, os::fd::FromRawFd, path::PathBuf};
 
 use android_activity::AndroidApp;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use jni::{
     JavaVM, jni_sig, jni_str,
     objects::{JObject, JString, JValue},
@@ -182,6 +182,22 @@ pub(crate) fn notice(app: &AndroidApp, preview: Option<&TempPreview>) {
         (false, Some((false, true))) => "Strip map imported · length only",
         (false, Some((false, false))) => "Small static preview imported",
         (false, None) => "ZIP could not be opened · showing arena",
+    });
+}
+
+pub(crate) fn editable_path(app: &AndroidApp) -> Result<PathBuf> {
+    Ok(app
+        .internal_data_path()
+        .context("missing private Android storage")?
+        .join("horizon-xr-editable-anvil"))
+}
+
+pub(crate) fn editable_notice(app: &AndroidApp, installed: bool) {
+    toast(app, move |french| match (french, installed) {
+        (true, true) => "Copie éditable · pose ou casse de la pierre",
+        (false, true) => "Editable copy · place or break stone",
+        (true, false) => "Copie non importée · sauvegarde précédente intacte",
+        (false, false) => "Copy not imported · existing save unchanged",
     });
 }
 

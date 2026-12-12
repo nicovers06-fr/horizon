@@ -50,6 +50,12 @@ impl Patch {
             .then(|| (local[1] * self.size[2] + local[2]) * self.size[0] + local[0])
     }
 
+    pub(crate) fn check_edit_budget(mut self, cell: [i32; 3], place: bool) -> Result<()> {
+        let index = self.index(cell).context("edit outside decoded patch")?;
+        self.cells[index] = if place { 3 } else { AIR };
+        self.check_mesh_budget()
+    }
+
     fn check_mesh_budget(&self) -> Result<()> {
         use crate::preview_shapes::{mask, solid};
         let [w, _, d] = self.size;
@@ -245,6 +251,7 @@ impl Patch {
 pub(crate) struct DiskPreview {
     world: std::path::PathBuf,
     origin: [i32; 3],
+    pub(crate) io: std::sync::Arc<std::sync::Mutex<()>>,
     pub(crate) rows: Option<i32>,
     pub(crate) grid: Option<[i32; 2]>,
     pub(crate) height: RangeInclusive<i32>,
@@ -290,6 +297,7 @@ impl DiskPreview {
         Ok(Some(Self {
             world: world.into(),
             origin,
+            io: Default::default(),
             rows,
             grid,
             height,
@@ -336,6 +344,10 @@ impl DiskPreview {
         xs: std::ops::RangeInclusive<i32>,
         zs: std::ops::RangeInclusive<i32>,
     ) -> Result<Patch> {
+        let _read_guard = self
+            .io
+            .lock()
+            .map_err(|_| anyhow::anyhow!("preview I/O lock poisoned"))?;
         let mut regions = HashMap::new();
         let dir = self.world.join("region");
         Patch::from_chunks(self.origin, xs, self.height.clone(), zs, |key| {

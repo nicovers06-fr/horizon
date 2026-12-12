@@ -34,25 +34,60 @@ pub(crate) struct CopyWorld {
 
 impl CopyWorld {
     pub(crate) fn create(zip: &Path, dest: &Path) -> Result<()> {
-        // Exclusively create a destination. No cleanup is allowed on existing worlds.
+        let import = crate::preview_zip::TempPreview::load(
+            File::open(zip)?,
+            dest.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
+        Self::commit_import(&import, dest)
+    }
+
+    pub(crate) fn commit_import(
+        import: &crate::preview_zip::TempPreview,
+        dest: &Path,
+    ) -> Result<()> {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let directory = File::open(parent)?;
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(|error| anyhow::anyhow!("{error}"))?;
+        let stage = parent.join(format!(
+            ".horizon-copy-{:032x}",
+            u128::from_le_bytes(random)
+        ));
         DirBuilder::new()
             .mode(0o700)
-            .create(dest)
-            .context("create new editable-copy directory")?;
+            .create(&stage)
+            .context("stage editable copy")?;
         let result = (|| {
-            let import = crate::preview_zip::TempPreview::load(File::open(zip)?, dest)?;
-            fs::rename(import.path(), dest.join("world"))?;
-            let world = dest.join("world");
-            for file in fs::read_dir(world.join("region"))? {
-                File::open(file?.path())?.sync_all()?;
+            let world = stage.join("world");
+            fs::create_dir(&world)?;
+            fs::create_dir(world.join("region"))?;
+            fs::copy(import.path().join("origin.txt"), world.join("origin.txt"))?;
+            for file in fs::read_dir(import.path().join("region"))? {
+                let file = file?;
+                let target = world.join("region").join(file.file_name());
+                fs::copy(file.path(), &target)?;
+                File::open(target)?.sync_all()?;
             }
             File::open(world.join("region"))?.sync_all()?;
             File::open(world.join("origin.txt"))?.sync_all()?;
             File::open(world)?.sync_all()?;
-            crate::private_save::write(dest, MARKER, "copy-marker.tmp", b"v1\n")
+            crate::private_save::write(&stage, MARKER, "copy-marker.tmp", b"v1\n")?;
+            renameat_with(CWD, &stage, CWD, dest, RenameFlags::NOREPLACE)
+                .context("publish new editable copy without replacing an existing one")?;
+            if let Err(error) = directory.sync_all() {
+                crate::info(format_args!("Editable copy directory sync failed: {error}"));
+            }
+            Ok(())
         })();
         if result.is_err() {
-            let _ = fs::remove_dir_all(dest);
+            let _ = fs::remove_dir_all(&stage);
         }
         result
     }
@@ -89,18 +124,25 @@ impl CopyWorld {
         })
     }
 
-    pub(crate) fn block(&self, local @ [x, _, z]: [i32; 3]) -> Result<Option<u16>> {
+    pub(crate) fn source(&self) -> crate::region_preview::DiskPreview {
+        self.source.clone()
+    }
+
+    pub(crate) fn block(&self, local: [i32; 3]) -> Result<Option<u16>> {
         self.source
             .editable_block(local)
             .context("outside copied bounds or protected spawn")?;
-        let patch = if self.source.grid.is_some() {
-            self.source.tile([x.div_euclid(16), z.div_euclid(16)])?
+        Ok(self.patch(local)?.get(local))
+    }
+
+    fn patch(&self, [x, _, z]: [i32; 3]) -> Result<crate::region_preview::Patch> {
+        if self.source.grid.is_some() {
+            self.source.tile([x.div_euclid(16), z.div_euclid(16)])
         } else if self.source.rows.is_some() {
-            self.source.row(z.div_euclid(16))?
+            self.source.row(z.div_euclid(16))
         } else {
-            self.source.patch()?
-        };
-        Ok(patch.get(local))
+            self.source.patch()
+        }
     }
 
     pub(crate) fn edit(&self, local: [i32; 3], place: bool) -> Result<()> {
@@ -108,6 +150,12 @@ impl CopyWorld {
             .source
             .editable_block(local)
             .context("outside copied bounds or protected spawn")?;
+        self.patch(local)?.check_edit_budget(local, place)?;
+        let _write_guard = self
+            .source
+            .io
+            .lock()
+            .map_err(|_| anyhow::anyhow!("preview I/O lock poisoned"))?;
         let key = block.chunk();
         let file = self
             .dir

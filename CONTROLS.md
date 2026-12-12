@@ -53,4 +53,11 @@ Sur téléphone, **valider** signifie toucher l’élément. Sur les trois casqu
 - **Android téléphone, Quest 3, PICO 4** : ouvre un ZIP d’aperçu Horizon avec l’application lorsque le système la propose comme destination. Voir [le format et les exemples d’import](packaging/xr-probe/README.md).
 - **Steam Frame** : l’aperçu Linux accepte un dossier préparé via `HORIZON_XR_PREVIEW`. Voir [le guide du prototype et les exemples](packaging/xr-probe/README.md) et [le guide de test Steam Frame](packaging/xr-probe/steam-frame-test.md).
 
+## Jouer dans une copie Anvil éditable
+
+- **Android téléphone, Quest 3, PICO 4** : ouvre avec Horizon XR le ZIP spécial fourni pour l’essai. Il crée une copie privée. Ferme complètement l’application puis relance-la depuis son icône pour reprendre cette copie. L’emplacement expérimental est unique : partager à nouveau ce ZIP ou un autre ZIP éditable ne remplace jamais la copie.
+- **Steam Frame** : prépare une copie avec `--copy-preview-world`, puis démarre avec `HORIZON_XR_EDITABLE_COPY` pointant sur son dossier. Ne combine pas ce réglage avec `HORIZON_XR_PREVIEW`.
+- **Sur tous les supports** : sélectionne **Pierre** dans la barre ou le catalogue, vise un sol dégagé à distance du joueur et utilise **Poser**. Vise la pierre posée et utilise **Casser**. Seule la pierre ordinaire peut être posée ou cassée dans cette copie ; les gestes sont ceux du tableau. Les ZIP ordinaires restent en lecture seule et la source n’est pas modifiée.
+- Ce parcours est expérimental. La compilation ne remplace pas un essai d’import et de reprise sur chaque appareil.
+
 Pour modifier une commande, mets à jour ce fichier dans le même changement, y compris si seul le geste, le bouton d’un casque ou le comportement selon l’écran a changé.

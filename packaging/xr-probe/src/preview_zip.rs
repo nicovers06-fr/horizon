@@ -13,7 +13,9 @@ const REGION_MAX: u64 = 8 * 1024 * 1024;
 const TOTAL_MAX: u64 = 32 * 1024 * 1024;
 const FORMAT: &[u8] = b"horizon-anvil-preview-v1\n";
 
-pub(crate) struct TempPreview(PathBuf);
+const EDITABLE_FORMAT: &[u8] = b"horizon-anvil-editable-v1\n";
+
+pub(crate) struct TempPreview(PathBuf, bool);
 
 impl TempPreview {
     pub(crate) fn load(src: impl Read, cache: &Path) -> Result<Self> {
@@ -29,7 +31,7 @@ impl TempPreview {
             u128::from_le_bytes(random)
         ));
         fs::create_dir(&root)?;
-        let staged = Self(root);
+        let mut staged = Self(root, false);
         staged.extract(archive)?;
         crate::check_preview(staged.path())?;
         Ok(staged)
@@ -39,7 +41,12 @@ impl TempPreview {
         &self.0
     }
 
-    fn extract(&self, mut archive: ZipArchive<Cursor<Vec<u8>>>) -> Result<()> {
+    #[cfg(any(test, target_os = "android"))]
+    pub(crate) fn editable(&self) -> bool {
+        self.1
+    }
+
+    fn extract(&mut self, mut archive: ZipArchive<Cursor<Vec<u8>>>) -> Result<()> {
         fs::create_dir(self.0.join("region"))?;
         let mut marker = false;
         let mut total = 0;
@@ -55,13 +62,18 @@ impl TempPreview {
             );
             if name == "horizon-preview.txt" {
                 ensure!(
-                    !marker && item.size() == FORMAT.len() as u64,
+                    !marker
+                        && [FORMAT.len(), EDITABLE_FORMAT.len()].contains(&(item.size() as usize)),
                     "invalid preview format marker"
                 );
                 let mut format = Vec::new();
-                item.take(FORMAT.len() as u64 + 1)
+                item.take(EDITABLE_FORMAT.len() as u64 + 1)
                     .read_to_end(&mut format)?;
-                ensure!(format == FORMAT, "unrecognized preview format");
+                ensure!(
+                    format == FORMAT || format == EDITABLE_FORMAT,
+                    "unrecognized preview format"
+                );
+                self.1 = format == EDITABLE_FORMAT;
                 marker = true;
                 continue;
             }
@@ -148,13 +160,17 @@ mod tests {
                 data.clone(),
             ));
         }
-        let bytes = pack(entries);
-        let temp = TempPreview::load(&bytes[..], &cache.0).unwrap();
-        let path = temp.path().to_owned();
-        assert_eq!(fs::read(path.join("origin.txt")).unwrap(), b"0 64 0 3\n");
-        assert!(path.join("region/r.-1.-1.mca").exists());
-        drop(temp);
-        assert!(!path.exists());
+        for (marker, editable) in [(FORMAT, false), (EDITABLE_FORMAT, true)] {
+            entries[0].1 = marker.to_vec();
+            let bytes = pack(entries.clone());
+            let temp = TempPreview::load(&bytes[..], &cache.0).unwrap();
+            let path = temp.path().to_owned();
+            assert_eq!(temp.editable(), editable);
+            assert_eq!(fs::read(path.join("origin.txt")).unwrap(), b"0 64 0 3\n");
+            assert!(path.join("region/r.-1.-1.mca").exists());
+            drop(temp);
+            assert!(!path.exists());
+        }
         for (path, data) in files {
             assert_eq!(fs::read(path).unwrap(), data);
         }

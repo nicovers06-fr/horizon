@@ -111,11 +111,11 @@ pub(crate) fn finish(app: &AndroidApp) {
 pub(crate) fn run(
     app: &AndroidApp,
     save: Option<std::path::PathBuf>,
-    preview: Option<std::path::PathBuf>,
+    preview: Option<crate::LaunchPreview>,
 ) -> Result<()> {
     let mut scene = Arena::default();
     if let Some(path) = preview
-        && let Err(error) = scene.load_preview(&path)
+        && let Err(error) = path.load(&mut scene)
     {
         log::warn!("Horizon Android preview rejected: {error:#}");
     }

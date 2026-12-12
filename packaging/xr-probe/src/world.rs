@@ -36,6 +36,11 @@ pub(crate) struct Arena {
     stream: Option<crate::preview_stream::Stream>,
     #[cfg(feature = "horizon-mesh-probe")]
     preview_height: std::ops::RangeInclusive<i32>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    anvil: Option<crate::anvil_copy::CopyWorld>,
+    // Successful writes override any stale snapshots held by the stream worker.
+    #[cfg(feature = "horizon-mesh-probe")]
+    anvil_edits: Edits,
     // Present only in the built-in procedural world. None is a broken
     // block when it is a value in the overlay, not a missing entry.
     #[cfg(feature = "horizon-mesh-probe")]
@@ -132,6 +137,10 @@ impl Default for Arena {
             #[cfg(feature = "horizon-mesh-probe")]
             preview_height: Y,
             #[cfg(feature = "horizon-mesh-probe")]
+            anvil: None,
+            #[cfg(feature = "horizon-mesh-probe")]
+            anvil_edits: Edits::new(),
+            #[cfg(feature = "horizon-mesh-probe")]
             stream_edits: None,
             #[cfg(feature = "horizon-mesh-probe")]
             demo_save: None,
@@ -200,6 +209,14 @@ impl Arena {
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn load_anvil_copy(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        let copy = crate::anvil_copy::CopyWorld::open(path)?;
+        self.apply_preview(copy.source())?;
+        self.anvil = Some(copy);
+        Ok(())
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
     pub(crate) fn apply_preview(
         &mut self,
         source: crate::region_preview::DiskPreview,
@@ -216,6 +233,8 @@ impl Arena {
             self.stream = None;
         }
         self.preview_height = height;
+        self.anvil = None;
+        self.anvil_edits.clear();
         self.stream_edits = None;
         self.demo_save = None;
         self.demo_save_fault = false;
@@ -257,7 +276,13 @@ impl Arena {
         }
     }
 
-    fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
+    pub(crate) fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
+        #[cfg(feature = "horizon-mesh-probe")]
+        if self.stream.as_ref().is_none_or(|stream| stream.contains(p))
+            && let Some(&after) = self.anvil_edits.get(&p)
+        {
+            return after;
+        }
         #[cfg(feature = "horizon-mesh-probe")]
         if let Some(stream) = &self.stream {
             if let Some(change) = self.stream_edits.as_ref().and_then(|edits| edits.get(&p))
@@ -266,6 +291,10 @@ impl Arena {
                 return *change;
             }
             return stream.get(p);
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        if let Some(preview) = &self.preview {
+            return preview.get(p);
         }
         if !Y.contains(&y) {
             return None;
@@ -282,10 +311,6 @@ impl Arena {
         }
         #[cfg(feature = "horizon-chunk-probe")]
         {
-            #[cfg(feature = "horizon-mesh-probe")]
-            if let Some(preview) = &self.preview {
-                return preview.get(p);
-            }
             self.grid.get(p)
         }
     }
@@ -542,6 +567,10 @@ impl Arena {
 
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         #[cfg(feature = "horizon-mesh-probe")]
+        if self.anvil.is_some() {
+            return self.edit_anvil(hit, place, head);
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
         if self.is_preview() {
             return self.edit_stream(hit, place, head);
         }
@@ -579,6 +608,38 @@ impl Arena {
     }
 
     #[cfg(feature = "horizon-mesh-probe")]
+    fn edit_anvil(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
+        let copy = self.anvil.as_ref().expect("opened Anvil copy");
+        let (target, after) = if place {
+            if self.build_block != Block::Stone {
+                return false;
+            }
+            let Some(target) = hit.prior.filter(|&p| self.voxel(p).is_none()) else {
+                return false;
+            };
+            (target, Some(Block::Stone.material(1, 1)))
+        } else {
+            if self.voxel(hit.cell) != Some(Block::Stone.material(1, 1)) {
+                return false;
+            }
+            (hit.cell, None)
+        };
+        if self.stream.as_ref().is_some_and(|s| !s.contains(target))
+            || (self.anvil_edits.len() >= MAX_EDITS && !self.anvil_edits.contains_key(&target))
+            || Self::edit_obstructs_player(target, head, place)
+        {
+            return false;
+        }
+        if let Err(error) = copy.edit(target, place) {
+            crate::info(format_args!("Anvil copy edit not saved: {error:#}"));
+            return false;
+        }
+        self.anvil_edits.insert(target, after);
+        self.mesh_cache.get_mut().dirty_block(target);
+        true
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
     fn edit_stream(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         if self.demo_save_fault {
             return false;
@@ -604,22 +665,7 @@ impl Arena {
             return false;
         }
 
-        let min = ORIGIN + IVec3::from_array(target).as_vec3() * BLOCK;
-        let max = min + Vec3::splat(BLOCK);
-        let under_player = head.x + RADIUS > min.x
-            && head.x - RADIUS < max.x
-            && head.z + RADIUS > min.z
-            && head.z - RADIUS < max.z;
-        let feet = head.y - 1.35;
-        // Don't place through the body or break a block the player may be
-        // standing on while the demo uses grounded stepping rather than gravity.
-        if under_player
-            && if place {
-                min.y < head.y + 0.45 && max.y > feet - BLOCK * 0.5
-            } else {
-                min.y <= feet + BLOCK * 0.5 && max.y >= feet - BLOCK
-            }
-        {
+        if Self::edit_obstructs_player(target, head, place) {
             return false;
         }
         let base = stream.get(target);
@@ -646,6 +692,25 @@ impl Arena {
         }
         self.mesh_cache.get_mut().dirty_block(target);
         true
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn edit_obstructs_player(target: [i32; 3], head: Vec3, place: bool) -> bool {
+        let min = ORIGIN + IVec3::from_array(target).as_vec3() * BLOCK;
+        let max = min + Vec3::splat(BLOCK);
+        let under_player = head.x + RADIUS > min.x
+            && head.x - RADIUS < max.x
+            && head.z + RADIUS > min.z
+            && head.z - RADIUS < max.z;
+        let feet = head.y - 1.35;
+        // Don't place through the body or break a block the player may be
+        // standing on while the demo uses grounded stepping rather than gravity.
+        under_player
+            && if place {
+                min.y < head.y + 0.45 && max.y > feet - BLOCK * 0.5
+            } else {
+                min.y <= feet + BLOCK * 0.5 && max.y >= feet - BLOCK
+            }
     }
 
     fn set(&mut self, p: [i32; 3], value: Option<u16>) {

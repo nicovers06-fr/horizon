@@ -737,19 +737,29 @@ Use the dedicated `horizon-steam-frame-test` CI artifact for a device handoff.
 It contains the executable, the exact source revision, checksums and a
 [French smoke-test guide](steam-frame-test.md). It is not a store release.
 
-### Editable Anvil copy: storage smoke test (Linux)
+### 0.29.0: Play in an editable Anvil copy
 
 This headless milestone prepares an explicitly editable copy of an existing
 supported preview ZIP. It does not write into the ZIP or into a regular
-preview. It does not yet expose in-game editing on Android or OpenXR.
+preview. The phone and OpenXR frontends use the same scene edit path.
+
+On Android, import the opt-in test archive with Android Open with / Share.
+Create one with `make-preview-sample.py --editable-grid-zip OUTPUT.zip`:
+`horizon-preview.txt` uses `horizon-anvil-editable-v1` with a newline.
+The app creates one private copy without replacing any existing copy, and
+reopens it from the launcher. Ordinary preview ZIPs keep the v1 read-only
+marker and never write. On Linux ARM64 set `HORIZON_XR_EDITABLE_COPY` to an
+explicitly prepared copy, not the underlying `world` directory. See
+[CONTROLS.md](../../CONTROLS.md#jouer-dans-une-copie-anvil-éditable).
 
 ```sh
 cargo build --locked --features horizon-mesh-probe
 ./test-anvil-copy.sh target/debug/horizon-xr-probe
 ```
 
-The test puts stone into an empty cell, reopens and reads it through the
-same Anvil reader used to draw the scene, removes it, and reopens again.
+The test aims and places stone through the game scene, checks the live mesh
+and ray selection, then reopens it in another process to break the same block.
+A final disk read verifies the removal.
 It also checks the untouched original hashes, spawn protection and refusal
 to overwrite an existing destination.
 

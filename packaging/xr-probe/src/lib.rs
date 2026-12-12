@@ -116,6 +116,60 @@ pub fn read_anvil_copy(dest: &std::path::Path, local: [i32; 3]) -> Result<Option
     anvil_copy::CopyWorld::open(dest)?.block(local)
 }
 
+/// Distinguish an ordinary preview from a private playable copy at launch.
+#[cfg(feature = "horizon-mesh-probe")]
+pub enum LaunchPreview {
+    ReadOnly(std::path::PathBuf),
+    Editable(std::path::PathBuf),
+}
+
+#[cfg(feature = "horizon-mesh-probe")]
+impl LaunchPreview {
+    pub(crate) fn load(self, scene: &mut world::Arena) -> Result<bool> {
+        match self {
+            Self::ReadOnly(path) => scene.load_preview(&path),
+            Self::Editable(path) => {
+                scene.load_anvil_copy(&path)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+/// Exercise the shared touch/OpenXR scene without depending on a display.
+#[cfg(feature = "horizon-mesh-probe")]
+pub fn play_anvil_fixture_step(dest: &std::path::Path, place: bool) -> Result<()> {
+    use glam::Vec3;
+    let mut scene = world::Arena::default();
+    LaunchPreview::Editable(dest.to_owned()).load(&mut scene)?;
+    // Straight down from above the fixture's unobstructed grass tile.
+    let target = [2, 0, 1];
+    let ray_start = world::Arena::center([2, 2, 1]);
+    let hit = scene
+        .hit(ray_start, Vec3::NEG_Y)
+        .context("fixture ray missed")?;
+    let expected_hit = if place { [2, -1, 1] } else { target };
+    anyhow::ensure!(
+        hit.cell == expected_hit,
+        "fixture did not reopen with the expected block"
+    );
+    let before = scene.mesh();
+    scene.select_build_block(build_palette::Block::Stone);
+    anyhow::ensure!(scene.edit(hit, place, Vec3::ZERO), "game command refused");
+    anyhow::ensure!(
+        scene.voxel(target) == place.then_some(3) && scene.mesh() != before,
+        "edit did not update the live scene"
+    );
+    let next_hit = scene
+        .hit(ray_start, Vec3::NEG_Y)
+        .context("edited fixture ray missed")?;
+    anyhow::ensure!(
+        next_hit.cell == if place { target } else { [2, -1, 1] },
+        "selection still sees the old terrain"
+    );
+    Ok(())
+}
+
 /// Check the exact same preview loader as the XR entry point, without a headset.
 #[cfg(feature = "horizon-mesh-probe")]
 pub fn check_preview(dir: &std::path::Path) -> Result<()> {
@@ -181,7 +235,7 @@ pub fn run(
     platform: &Platform,
     stop: impl FnMut() -> bool,
     #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
-    #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] preview: Option<LaunchPreview>,
     #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
 ) -> Result<()> {
     run_traced(
@@ -201,7 +255,7 @@ fn run_traced(
     platform: &Platform,
     mut stop: impl FnMut() -> bool,
     #[cfg(feature = "horizon-chunk-probe")] save: Option<std::path::PathBuf>,
-    #[cfg(feature = "horizon-mesh-probe")] preview: Option<std::path::PathBuf>,
+    #[cfg(feature = "horizon-mesh-probe")] preview: Option<LaunchPreview>,
     #[cfg(feature = "horizon-mesh-probe")] import_failed: bool,
     mut trace: impl FnMut(&'static str),
 ) -> Result<()> {
@@ -293,9 +347,9 @@ fn run_traced(
     let demo_path = save.clone();
     #[cfg(feature = "horizon-mesh-probe")]
     let (save, preview_fault) = match preview {
-        Some(dir) => match arena.load_preview(&dir) {
+        Some(map) => match map.load(&mut arena) {
             Ok(true) => {
-                info(format_args!("Read-only Horizon region preview loaded"));
+                info(format_args!("Horizon region scene loaded"));
                 (None, false)
             }
             Ok(false) => (save, false),
@@ -1406,31 +1460,47 @@ fn android_main(app: android_activity::AndroidApp) {
         .internal_data_path()
         .map(|dir| dir.join("horizon-xr-world").join("region"));
     #[cfg(feature = "horizon-mesh-probe")]
-    let (imported, import_failed) = match android_preview::import(&app) {
-        Ok(preview) => {
-            if preview.is_some() {
-                android_preview::notice(&app, preview.as_ref());
-            }
-            (preview, false)
+    let imported = android_preview::import(&app);
+    #[cfg(feature = "horizon-mesh-probe")]
+    let (preview, import_failed) = match imported.as_ref() {
+        Ok(Some(archive)) if !archive.editable() => {
+            android_preview::notice(&app, Some(archive));
+            (
+                Some(LaunchPreview::ReadOnly(archive.path().to_owned())),
+                false,
+            )
         }
+        Ok(Some(archive)) => {
+            let result = android_preview::editable_path(&app).and_then(|path| {
+                anvil_copy::CopyWorld::commit_import(archive, &path)?;
+                Ok(path)
+            });
+            match result {
+                Ok(path) => {
+                    android_preview::editable_notice(&app, true);
+                    (Some(LaunchPreview::Editable(path)), false)
+                }
+                Err(error) => {
+                    log::warn!("Horizon editable import refused: {error:#}");
+                    android_preview::editable_notice(&app, false);
+                    (None, true)
+                }
+            }
+        }
+        Ok(None) => match android_preview::editable_path(&app) {
+            Ok(path) if path.exists() => (Some(LaunchPreview::Editable(path)), false),
+            _ => (
+                app.external_data_path()
+                    .map(|dir| LaunchPreview::ReadOnly(dir.join("horizon-xr-preview"))),
+                false,
+            ),
+        },
         Err(error) => {
             log::warn!("Horizon preview import refused: {error:#}");
             android_preview::notice(&app, None);
             (None, true)
         }
     };
-    #[cfg(feature = "horizon-mesh-probe")]
-    let preview = imported
-        .as_ref()
-        .map(|directory| directory.path().to_owned())
-        .or_else(|| {
-            if import_failed {
-                None
-            } else {
-                app.external_data_path()
-                    .map(|dir| dir.join("horizon-xr-preview"))
-            }
-        });
     trace("Android: detect headset or phone");
     #[cfg(feature = "horizon-mesh-probe")]
     match android_flat::is_headset(&app) {

@@ -46,6 +46,22 @@ fn main() -> anyhow::Result<()> {
             println!("Horizon XR editable Anvil copy created");
             return Ok(());
         }
+        if args
+            .first()
+            .is_some_and(|s| s == "--play-copy-fixture-step")
+        {
+            ensure!(
+                args.len() == 3,
+                "usage: --play-copy-fixture-step COPY stone|air"
+            );
+            let place = match args[2].to_str() {
+                Some("stone") => true,
+                Some("air") => false,
+                _ => anyhow::bail!("expected stone or air"),
+            };
+            horizon_xr_probe::play_anvil_fixture_step(Path::new(&args[1]), place)?;
+            return Ok(());
+        }
         let edit = args.first().is_some_and(|s| s == "--edit-copy-block");
         let read = args.first().is_some_and(|s| s == "--read-copy-block");
         if edit || read {
@@ -80,6 +96,16 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    let preview = {
+        let copy = std::env::var_os("HORIZON_XR_EDITABLE_COPY").map(std::path::PathBuf::from);
+        anyhow::ensure!(
+            copy.is_none() || preview.is_none(),
+            "choose one preview mode"
+        );
+        copy.map(horizon_xr_probe::LaunchPreview::Editable)
+            .or_else(|| preview.map(horizon_xr_probe::LaunchPreview::ReadOnly))
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
