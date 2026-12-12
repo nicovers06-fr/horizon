@@ -730,3 +730,7 @@ thumbsticks retain locomotion/turning, and the triggers retain placement
 and breaking. The pause card consults the active left-hand profile, not the
 headset model. Other runtimes retain their previous compatibility bindings.
 No Android control or save change. A device smoke test is still required.
+
+Use the dedicated `horizon-steam-frame-test` CI artifact for a device handoff.
+It contains the executable, the exact source revision, checksums and a
+[French smoke-test guide](steam-frame-test.md). It is not a store release.

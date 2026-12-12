@@ -156,6 +156,21 @@ jobs:
           grep -q 'ANativeActivity_onCreate' "$RUNNER_TEMP/xr-android-symbols.txt"
           if grep -Eq 'mi_process_attach|mi_process_init|mi_heap_main_init' "$RUNNER_TEMP/xr-android-symbols.txt"; then exit 1; fi
           packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
+      - name: Assemble Steam Frame test pack
+        shell: bash
+        run: |
+          packaging/xr-probe/pack-frame-test.sh out/horizon-xr-mesh-arm64 out/horizon-steam-frame-test.tar.gz
+          stage=$(mktemp -d)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xzf out/horizon-steam-frame-test.tar.gz -C "$stage"
+          cd "$stage/horizon-steam-frame"
+          test -x horizon-xr-mesh-arm64
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-steam-frame-test
+          path: out/horizon-steam-frame-test.tar.gz
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: horizon-native-xr-mesh-probe
