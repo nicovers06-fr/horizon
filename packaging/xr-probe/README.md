@@ -692,3 +692,11 @@ row to craft six stone slabs. Keep the other six slots empty and move the
 result to the hotbar. Stone slabs use the same upper/lower placement controls
 as oak slabs. Existing worlds and inventories still load; inventories or demo
 worlds containing newly crafted stone slabs require this version or later.
+
+### 0.26.0: Combine matching slabs
+
+Equip a slab of the same material and aim at the flat face facing the empty
+half of an existing slab: the top of a lower slab or the underside of an
+upper slab. Place to fill that cell. Aiming at the side still places a slab
+beside it. Oak and stone cannot merge with each other. The full-height slab
+keeps its material on reload in both editable worlds.

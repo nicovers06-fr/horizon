@@ -7,7 +7,9 @@ use std::{
 };
 
 use crate::{
-    preview_shapes::{OAK_SLAB_BOTTOM, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP},
+    preview_shapes::{
+        OAK_SLAB_BOTTOM, OAK_SLAB_DOUBLE, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP, STONE_SLAB_DOUBLE,
+    },
     private_save,
 };
 use anyhow::{Context, Result, ensure};
@@ -20,6 +22,7 @@ const V3: &[u8; 8] = b"HZDEMO03";
 const V4: &[u8; 8] = b"HZDEMO04";
 const V5: &[u8; 8] = b"HZDEMO05";
 const V6: &[u8; 8] = b"HZDEMO06";
+const V7: &[u8; 8] = b"HZDEMO07";
 const HEADER: usize = V1.len() + 4;
 // Keep the original file path; the header identifies its encoding.
 const RECORD: usize = 13;
@@ -65,6 +68,12 @@ impl Store {
             if edits
                 .values()
                 .flatten()
+                .any(|id| matches!(*id, OAK_SLAB_DOUBLE | STONE_SLAB_DOUBLE))
+            {
+                V7
+            } else if edits
+                .values()
+                .flatten()
                 .any(|id| matches!(*id, SLAB_BOTTOM | SLAB_TOP))
             {
                 V6
@@ -101,6 +110,8 @@ impl Store {
                 Some(OAK_SLAB_TOP) => 10,
                 Some(SLAB_BOTTOM) => 11,
                 Some(SLAB_TOP) => 12,
+                Some(OAK_SLAB_DOUBLE) => 13,
+                Some(STONE_SLAB_DOUBLE) => 14,
                 _ => anyhow::bail!("unsupported generated demo edit material"),
             });
         }
@@ -116,11 +127,13 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
                 || bytes.starts_with(V3)
                 || bytes.starts_with(V4)
                 || bytes.starts_with(V5)
-                || bytes.starts_with(V6)),
+                || bytes.starts_with(V6)
+                || bytes.starts_with(V7)),
         "unknown or oversized generated demo save"
     );
     use crate::preview_registry::{CRAFTING_TABLE, LOG_X, LOG_Y, LOG_Z, OAK_PLANKS};
-    let v6 = bytes.starts_with(V6);
+    let v7 = bytes.starts_with(V7);
+    let v6 = v7 || bytes.starts_with(V6);
     let v5 = v6 || bytes.starts_with(V5);
     let v4 = v5 || bytes.starts_with(V4);
     let v3 = v4 || bytes.starts_with(V3);
@@ -155,6 +168,8 @@ fn decode(bytes: &[u8]) -> Result<Edits> {
             10 if v5 => Some(OAK_SLAB_TOP),
             11 if v6 => Some(SLAB_BOTTOM),
             12 if v6 => Some(SLAB_TOP),
+            13 if v7 => Some(OAK_SLAB_DOUBLE),
+            14 if v7 => Some(STONE_SLAB_DOUBLE),
             _ => anyhow::bail!("unknown generated demo edit material"),
         };
         ensure!(

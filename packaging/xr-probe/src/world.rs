@@ -447,11 +447,9 @@ impl Arena {
     /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
     pub(crate) fn hit(&self, origin: Vec3, ray: Vec3) -> Option<Hit> {
         let ray = ray.try_normalize()?;
-        #[cfg(feature = "horizon-mesh-probe")]
-        let preview = self.is_preview();
-        #[cfg(not(feature = "horizon-mesh-probe"))]
-        let preview = false;
-        let scale = if preview { BLOCK * 0.5 } else { BLOCK };
+        // The editable arena also contains partial blocks.
+        let shaped = cfg!(feature = "horizon-mesh-probe");
+        let scale = if shaped { BLOCK * 0.5 } else { BLOCK };
         let grid = (origin - ORIGIN) / scale;
         let mut cell = grid.floor().as_ivec3();
         let mut side = Vec3::splat(f32::INFINITY);
@@ -472,7 +470,7 @@ impl Arena {
         for _ in 0..64 {
             let point = cell.to_array();
             #[cfg(feature = "horizon-mesh-probe")]
-            if preview && self.preview_solid(point) {
+            if self.preview_solid(point) {
                 let cell = point.map(|x| x.div_euclid(2));
                 return Some(Hit {
                     cell,
@@ -483,7 +481,7 @@ impl Arena {
                     }),
                 });
             }
-            if !preview && self.voxel(point).is_some() {
+            if !shaped && self.voxel(point).is_some() {
                 return Some(Hit { cell: point, prior });
             }
             let axis = if side.x <= side.y && side.x <= side.z {
@@ -512,30 +510,56 @@ impl Arena {
         self.build_block = block;
     }
 
+    /// Choose an in-cell merge only when the aim points at the exposed
+    /// horizontal face of the matching slab. Other faces place normally.
+    #[cfg(feature = "horizon-mesh-probe")]
+    fn placement(&self, hit: &Hit) -> Option<([i32; 3], u16)> {
+        use crate::preview_shapes::*;
+        let adjacent = hit.prior?;
+        let face = hit.placement_face();
+        if let Some(PlacementFace { axis: 1, sign }) = face {
+            let combined = match (self.build_block, self.voxel(hit.cell), sign) {
+                (Block::OakSlab, Some(OAK_SLAB_BOTTOM), 1)
+                | (Block::OakSlab, Some(OAK_SLAB_TOP), -1) => Some(OAK_SLAB_DOUBLE),
+                (Block::StoneSlab, Some(SLAB_BOTTOM), 1)
+                | (Block::StoneSlab, Some(SLAB_TOP), -1) => Some(STONE_SLAB_DOUBLE),
+                _ => None,
+            };
+            if let Some(combined) = combined {
+                return Some((hit.cell, combined));
+            }
+        }
+        self.voxel(adjacent).is_none().then(|| {
+            (
+                adjacent,
+                self.build_block.material(
+                    face.map_or(1, PlacementFace::axis),
+                    face.map_or(1, |face| face.sign),
+                ),
+            )
+        })
+    }
+
     pub(crate) fn edit(&mut self, hit: Hit, place: bool, head: Vec3) -> bool {
         #[cfg(feature = "horizon-mesh-probe")]
         if self.is_preview() {
             return self.edit_stream(hit, place, head);
         }
         if place {
-            let Some(p @ [x, y, z]) = hit.prior else {
+            #[cfg(feature = "horizon-mesh-probe")]
+            let Some((p @ [x, y, z], material)) = self.placement(&hit) else {
                 return false;
             };
-            if !X.contains(&x)
-                || !Z.contains(&z)
-                || !(0..=4).contains(&y)
-                || self.voxel(p).is_some()
-            {
+            #[cfg(not(feature = "horizon-mesh-probe"))]
+            let Some(p @ [x, y, z]) = hit.prior.filter(|&p| self.voxel(p).is_none()) else {
+                return false;
+            };
+            if !X.contains(&x) || !Z.contains(&z) || !(0..=4).contains(&y) {
                 return false;
             }
             // Never place a block through the player. Apply and roll back
             // against the same collision predicate; only queue accepted edits.
             let previous = self.voxel(p);
-            #[cfg(feature = "horizon-mesh-probe")]
-            let material = self.build_block.material(
-                hit.placement_face().map(PlacementFace::axis).unwrap_or(1),
-                hit.placement_face().map_or(1, |face| face.sign),
-            );
             #[cfg(not(feature = "horizon-mesh-probe"))]
             let material = 3;
             self.set(p, Some(material));
@@ -565,18 +589,17 @@ impl Arena {
         let Some(overlay) = self.stream_edits.as_ref() else {
             return false;
         };
-        let target = if place {
-            let Some(adjacent) = hit.prior else {
+        let (target, after) = if place {
+            let Some((target, material)) = self.placement(&hit) else {
                 return false;
             };
-            adjacent
+            (target, Some(material))
         } else {
-            hit.cell
+            (hit.cell, None)
         };
-        let current = self.voxel(target);
         if !(0..=*Y.end()).contains(&target[1])
             || !stream.contains(target)
-            || current.is_some() == place
+            || (!place && self.voxel(target).is_none())
         {
             return false;
         }
@@ -599,12 +622,6 @@ impl Arena {
         {
             return false;
         }
-        let after = place.then(|| {
-            self.build_block.material(
-                hit.placement_face().map(PlacementFace::axis).unwrap_or(1),
-                hit.placement_face().map_or(1, |face| face.sign),
-            )
-        });
         let base = stream.get(target);
         if after != base && overlay.len() >= MAX_EDITS && !overlay.contains_key(&target) {
             return false;
@@ -1464,6 +1481,111 @@ mod tests {
         }
         drop(arena);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn matching_slabs_merge_inside_the_aimed_cell_and_survive_restart() {
+        use crate::preview_shapes::*;
+        for generated in [false, true] {
+            let root = demo_test_dir(if generated {
+                "demo-double"
+            } else {
+                "arena-double"
+            });
+            let regions = root.join("region");
+            let mut world = Arena::default();
+            let open = |world: &mut Arena| {
+                if generated {
+                    let mut sample = SampleSwitch::with_storage(Some(&regions)).unwrap();
+                    sample.update(Some(false), world);
+                    assert!(sample.update(Some(true), world));
+                } else {
+                    world.load(regions.clone()).unwrap();
+                }
+            };
+            open(&mut world);
+            let safe_head = Vec3::new(-1.5, 0., 0.5);
+            let cases = [
+                (
+                    [2, 3, 0],
+                    Block::StoneSlab,
+                    SLAB_BOTTOM,
+                    STONE_SLAB_DOUBLE,
+                    1,
+                ),
+                ([4, 3, 0], Block::OakSlab, OAK_SLAB_TOP, OAK_SLAB_DOUBLE, -1),
+            ];
+            for (p, block, single, double, sign) in cases {
+                let mut support = p;
+                support[1] -= sign;
+                world.select_build_block(block);
+                assert!(world.edit(
+                    Hit {
+                        cell: support,
+                        prior: Some(p)
+                    },
+                    true,
+                    safe_head
+                ));
+                assert_eq!(world.voxel(p), Some(single));
+
+                let center = Arena::center(p);
+                let sight = Vec3::Y * sign as f32;
+                // Start in the empty half: this also exercises sub-voxel aiming in the arena.
+                let origin = center + sight * (BLOCK * 0.25);
+                let hit = world.hit(origin, -sight).unwrap();
+                assert_eq!(hit.cell, p);
+                assert_eq!(world.placement(&hit), Some((p, double)));
+
+                world.select_build_block(if block == Block::StoneSlab {
+                    Block::OakSlab
+                } else {
+                    Block::StoneSlab
+                });
+                assert_ne!(world.placement(&hit).map(|(target, _)| target), Some(p));
+                world.select_build_block(block);
+                let mut side = p;
+                side[0] += 1;
+                assert_eq!(
+                    world
+                        .placement(&Hit {
+                            cell: p,
+                            prior: Some(side)
+                        })
+                        .map(|(target, _)| target),
+                    Some(side)
+                );
+
+                let mut above = p;
+                above[1] += sign;
+                let neighbor = world.voxel(above);
+                assert!(world.edit(hit, true, safe_head));
+                assert_eq!(world.voxel(p), Some(double));
+                assert_eq!(world.voxel(above), neighbor);
+            }
+            drop(world);
+            let mut world = Arena::default();
+            open(&mut world);
+            for (p, _, _, double, _) in cases {
+                assert_eq!(world.voxel(p), Some(double));
+                let [x, y, z] = p.map(|a| a * 2);
+                for dy in [0, 1] {
+                    assert!(solid([x, y + dy, z], |p| world.voxel(p)));
+                }
+                assert!(world.edit(
+                    Hit {
+                        cell: p,
+                        prior: None
+                    },
+                    false,
+                    safe_head
+                ));
+                assert_eq!(world.voxel(p), None);
+            }
+            drop(world);
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[cfg(feature = "horizon-chunk-probe")]

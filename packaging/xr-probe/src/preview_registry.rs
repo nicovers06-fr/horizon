@@ -6,7 +6,8 @@ use anyhow::{Context, Result};
 use horizon_core::nbt::{JavaString, Tag};
 
 use crate::preview_shapes::{
-    OAK_SLAB_BOTTOM, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP, STAIR_E, STAIR_N, STAIR_S, STAIR_W,
+    OAK_SLAB_BOTTOM, OAK_SLAB_DOUBLE, OAK_SLAB_TOP, SLAB_BOTTOM, SLAB_TOP, STAIR_E, STAIR_N,
+    STAIR_S, STAIR_W, STONE_SLAB_DOUBLE,
 };
 use horizon_world::{
     DATA_VERSION,
@@ -24,7 +25,7 @@ pub(crate) const PLANK_SPRITE: u16 = 6;
 pub(crate) const CRAFTING_TABLE: u16 = 8;
 pub(crate) const TABLE_TOP: u16 = 7;
 pub(crate) const TABLE_SIDE: u16 = 8;
-pub(crate) const EXTRA_MATERIALS: [u16; 9] = [
+pub(crate) const EXTRA_MATERIALS: [u16; 11] = [
     LOG_Y,
     LOG_X,
     LOG_Z,
@@ -34,6 +35,8 @@ pub(crate) const EXTRA_MATERIALS: [u16; 9] = [
     OAK_SLAB_TOP,
     SLAB_BOTTOM,
     SLAB_TOP,
+    OAK_SLAB_DOUBLE,
+    STONE_SLAB_DOUBLE,
 ];
 
 pub(crate) fn extra_tag(material: u16) -> Tag {
@@ -58,6 +61,14 @@ pub(crate) fn extra_tag(material: u16) -> Tag {
         SLAB_TOP => (
             "minecraft:stone_slab",
             &[("type", "top"), ("waterlogged", "false")],
+        ),
+        OAK_SLAB_DOUBLE => (
+            "minecraft:oak_slab",
+            &[("type", "double"), ("waterlogged", "false")],
+        ),
+        STONE_SLAB_DOUBLE => (
+            "minecraft:stone_slab",
+            &[("type", "double"), ("waterlogged", "false")],
         ),
         _ => unreachable!("only declared extra materials have tags"),
     };
@@ -195,13 +206,13 @@ pub(crate) fn material(id: BlockStateId) -> Option<u16> {
         "minecraft:oak_slab" => match state.properties.get("type").map(String::as_str) {
             Some("bottom") => Some(OAK_SLAB_BOTTOM),
             Some("top") => Some(OAK_SLAB_TOP),
-            Some("double") => Some(OAK_PLANKS),
+            Some("double") => Some(OAK_SLAB_DOUBLE),
             _ => unreachable!("validated oak slab type"),
         },
         "minecraft:stone_slab" => match state.properties.get("type").map(String::as_str) {
             Some("bottom") => Some(SLAB_BOTTOM),
             Some("top") => Some(SLAB_TOP),
-            Some("double") => Some(3),
+            Some("double") => Some(STONE_SLAB_DOUBLE),
             _ => unreachable!("validated slab type"),
         },
         "minecraft:stone_stairs" => match state.properties.get("facing").map(String::as_str) {
