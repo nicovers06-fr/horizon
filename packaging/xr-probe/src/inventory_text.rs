@@ -30,6 +30,18 @@ const LETTERS: [[u8; 5]; 26] = [
     [7, 1, 2, 4, 7],
 ];
 
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 3, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 2, 2, 2],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
 pub(crate) fn draw(
     value: &str,
     at: Vec2,
@@ -41,6 +53,7 @@ pub(crate) fn draw(
         let c = c.to_ascii_uppercase();
         let data = match c {
             b'A'..=b'Z' => LETTERS[(c - b'A') as usize],
+            b'0'..=b'9' => DIGITS[(c - b'0') as usize],
             b'<' => [1, 2, 4, 2, 1],
             b'>' => [4, 2, 1, 2, 4],
             b'_' => [0, 0, 0, 0, 7],

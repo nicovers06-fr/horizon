@@ -226,7 +226,7 @@ impl Game<'_> {
                 if table {
                     (124.0, 35.0)
                 } else {
-                    (154.0, 28.0)
+                    Creative::personal_craft_slot_position(i).expect("personal craft output")
                 }
             }
             _ => {
@@ -235,7 +235,8 @@ impl Game<'_> {
                 if table {
                     (30.0 + c as f32 * 18.0, 17.0 + r as f32 * 18.0)
                 } else {
-                    (98.0 + c as f32 * 18.0, 18.0 + r as f32 * 18.0)
+                    Creative::personal_craft_slot_position(i)
+                        .unwrap_or((98.0 + c as f32 * 18.0, 18.0 + r as f32 * 18.0))
                 }
             }
         }

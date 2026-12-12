@@ -4,6 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::{
     build_palette::Block,
+    demo_crafting::{CAPACITY, INPUT, RESULT, Stack, oak_planks},
     inventory_save::{Snapshot, Store},
 };
 use anyhow::Context;
@@ -63,10 +64,11 @@ impl Edge {
 
 pub(crate) struct Inventory {
     pub(crate) open: bool,
-    pub(crate) hotbar: [Option<Block>; 9],
+    pub(crate) hotbar: [Option<Stack>; 9],
     pub(crate) active: usize,
-    held: Option<Block>,
-    storage: [Option<Block>; 27],
+    held: Option<Stack>,
+    storage: [Option<Stack>; 27],
+    craft: [Option<Stack>; 4],
     tab: Tab,
     query: String,
     keyboard: bool,
@@ -80,9 +82,9 @@ impl Default for Inventory {
         Self {
             open: false,
             hotbar: [
-                Some(Block::Stone),
-                Some(Block::Dirt),
-                Some(Block::Grass),
+                Some(Stack::one(Block::Stone)),
+                Some(Stack::one(Block::Dirt)),
+                Some(Stack::one(Block::Grass)),
                 None,
                 None,
                 None,
@@ -93,6 +95,7 @@ impl Default for Inventory {
             active: 0,
             held: None,
             storage: [None; 27],
+            craft: [None; 4],
             tab: Tab::default(),
             query: String::new(),
             keyboard: false,
@@ -115,6 +118,7 @@ impl Inventory {
                 if let Some(snapshot) = snapshot {
                     inventory.hotbar = snapshot.hotbar;
                     inventory.storage = snapshot.storage;
+                    inventory.craft = snapshot.craft;
                     inventory.active = snapshot.active;
                 }
             }
@@ -137,6 +141,7 @@ impl Inventory {
         let mut snap = Snapshot {
             hotbar: self.hotbar,
             storage: self.storage,
+            craft: self.craft,
             active: self.active,
         };
         // A genuine item temporarily held on the cursor belongs to its
@@ -145,8 +150,10 @@ impl Inventory {
         if let (Some(slot), Some(block)) = (self.source, self.held) {
             let at = if slot < 9 {
                 &mut snap.hotbar[slot]
-            } else {
+            } else if slot < 36 {
                 &mut snap.storage[slot - 9]
+            } else {
+                &mut snap.craft[slot - INPUT]
             };
             if at.is_none() {
                 *at = Some(block);
@@ -160,6 +167,7 @@ impl Inventory {
         let live = (
             self.hotbar,
             self.storage,
+            self.craft,
             self.active,
             self.held,
             self.source,
@@ -184,10 +192,15 @@ impl Inventory {
         }
         // Unavailable storage still allows using the current kit and changing
         // its active slot for the session, but not silently changing contents.
-        if self.failed && (prior.hotbar != next.hotbar || prior.storage != next.storage) {
+        if self.failed
+            && (prior.hotbar != next.hotbar
+                || prior.storage != next.storage
+                || prior.craft != next.craft)
+        {
             (
                 self.hotbar,
                 self.storage,
+                self.craft,
                 self.active,
                 self.held,
                 self.source,
@@ -196,7 +209,7 @@ impl Inventory {
     }
 
     pub(crate) fn block(&self) -> Option<Block> {
-        self.hotbar[self.active]
+        self.hotbar[self.active].map(|stack| stack.block)
     }
 
     pub(crate) fn cycle(&mut self) {
@@ -216,11 +229,13 @@ impl Inventory {
         self.open = !self.open;
     }
 
-    fn item_mut(&mut self, slot: usize) -> &mut Option<Block> {
+    fn item_mut(&mut self, slot: usize) -> &mut Option<Stack> {
         if slot < 9 {
             &mut self.hotbar[slot]
-        } else {
+        } else if slot < 36 {
             &mut self.storage[slot - 9]
+        } else {
+            &mut self.craft[slot - INPUT]
         }
     }
 
@@ -255,7 +270,7 @@ impl Inventory {
     }
 
     pub(crate) fn drop_slot(&self, slot: usize) -> bool {
-        slot < 9 || (self.tab == Tab::Player && slot < 36)
+        slot < 9 || (self.tab == Tab::Player && (slot < 36 || (INPUT..INPUT + 4).contains(&slot)))
     }
 
     #[cfg(target_os = "android")]
@@ -305,9 +320,30 @@ impl Inventory {
                 self.held = None;
                 self.source = None;
             }
-            0..36 if self.drop_slot(slot) => {
+            RESULT if self.tab == Tab::Player => self.craft_result(),
+            _ if self.drop_slot(slot) => {
                 let current = *self.item_mut(slot);
                 if let Some(held) = self.held {
+                    if let Some(current) = current
+                        && current.block == held.block
+                    {
+                        let amount = held.count.min(CAPACITY - current.count);
+                        if amount == 0 {
+                            return;
+                        }
+                        *self.item_mut(slot) = Some(Stack {
+                            count: current.count + amount,
+                            ..current
+                        });
+                        self.held = (held.count > amount).then_some(Stack {
+                            count: held.count - amount,
+                            ..held
+                        });
+                        if self.held.is_none() {
+                            self.source = None;
+                        }
+                        return;
+                    }
                     // In creative mode the item picked from the catalogue was
                     // copied, not removed. Reserve a place for any real item
                     // it displaces so closing the picker never trashes it.
@@ -332,11 +368,32 @@ impl Inventory {
             layout::DISPLAY.. if self.tab != Tab::Player => {
                 if let Some(block) = self.catalogue(slot - layout::DISPLAY) {
                     self.return_held();
-                    self.held = Some(block);
+                    self.held = Some(Stack::one(block));
                 }
             }
             _ => {}
         }
+    }
+
+    fn craft_result(&mut self) {
+        if self.held.is_some() {
+            return;
+        }
+        let Some((index, output)) = oak_planks(&self.craft) else {
+            return;
+        };
+        // Reserve storage before consuming ingredients. Both changes are saved
+        // in one transaction, even if the player stops while holding output.
+        let Some(origin) = (0..36).find(|&slot| self.item_mut(slot).is_none()) else {
+            return;
+        };
+        let ingredient = self.craft[index].expect("matched recipe ingredient");
+        self.craft[index] = (ingredient.count > 1).then_some(Stack {
+            count: ingredient.count - 1,
+            ..ingredient
+        });
+        self.held = Some(output);
+        self.source = Some(origin);
     }
 
     pub(crate) fn at(&self, uv: Vec2) -> Option<usize> {
@@ -353,6 +410,13 @@ impl Inventory {
         }
         if self.tab == Tab::Search && inside(uv, FIELD, FIELD_SIZE) {
             return Some(QUERY_FIELD);
+        }
+        if self.tab == Tab::Player
+            && let Some(slot) = (INPUT..INPUT + 4)
+                .chain([RESULT])
+                .find(|&slot| inside(uv, craft_slot_min(slot), Vec2::splat(SIDE)))
+        {
+            return Some(slot);
         }
         if self.tab == Tab::Player && inside(uv, Vec2::new(172., 111.), Vec2::splat(SIDE)) {
             return Some(TRASH);
@@ -446,7 +510,7 @@ impl Inventory {
             let block = match slot {
                 0..9 => self.hotbar[slot],
                 9..36 => self.storage[slot - 9],
-                _ => self.catalogue(slot - layout::DISPLAY),
+                _ => self.catalogue(slot - layout::DISPLAY).map(Stack::one),
             };
             slot_art(
                 slot_min(slot),
@@ -457,6 +521,25 @@ impl Inventory {
             );
         }
         if self.tab == Tab::Player {
+            text("FABRICATION", Vec2::new(97., 7.), 1., ink, emit);
+            for slot in INPUT..INPUT + 4 {
+                slot_art(
+                    craft_slot_min(slot),
+                    self.craft[slot - INPUT],
+                    hover == Some(slot),
+                    false,
+                    emit,
+                );
+            }
+            text(">", Vec2::new(137., 32.), 2., ink, emit);
+            let result = oak_planks(&self.craft).map(|(_, output)| output);
+            slot_art(
+                craft_slot_min(RESULT),
+                result,
+                hover == Some(RESULT),
+                result.is_some(),
+                emit,
+            );
             let at = Vec2::new(172., 111.);
             let tint = if hover == Some(TRASH) {
                 [0.47, 0.17, 0.17, 1.]
@@ -511,7 +594,7 @@ impl Inventory {
                 item(
                     (cursor + Vec2::new(5., -10.)).clamp(Vec2::ZERO, BODY - Vec2::splat(12.)),
                     12.,
-                    held,
+                    held.block,
                     emit,
                 );
             }
@@ -555,6 +638,10 @@ fn keys() -> impl Iterator<Item = (usize, Vec2, Vec2, char)> {
             (KEY_DONE, Vec2::new(157., 91.), size, '>'),
         ])
 }
+fn craft_slot_min(slot: usize) -> Vec2 {
+    let (x, y) = layout::personal_craft_slot_position(slot).expect("known craft slot");
+    Vec2::new(x - 1., y - 1.)
+}
 fn slot_min(slot: usize) -> Vec2 {
     let (x, y) = if (9..36).contains(&slot) {
         layout::inventory_slot_position(slot)
@@ -567,7 +654,7 @@ fn slot_min(slot: usize) -> Vec2 {
 
 pub(crate) fn slot_art(
     at: Vec2,
-    block: Option<Block>,
+    block: Option<Stack>,
     hover: bool,
     selected: bool,
     emit: &mut impl FnMut(Vec2, Vec2, [f32; 4]),
@@ -586,7 +673,19 @@ pub(crate) fn slot_art(
     let inset = if selected { 2. } else { 1. };
     emit(at + Vec2::splat(inset), Vec2::splat(18. - 2. * inset), bg);
     if let Some(block) = block {
-        item(at + Vec2::splat(4.), 10., block, emit);
+        item(at + Vec2::splat(4.), 10., block.block, emit);
+        if block.count > 1 {
+            let count = block.count.to_string();
+            let at = at + Vec2::new(16. - count.len() as f32 * 4., 11.);
+            crate::inventory_text::draw(
+                &count,
+                at + Vec2::splat(0.65),
+                1.,
+                [0.12, 0.12, 0.12, 1.],
+                emit,
+            );
+            crate::inventory_text::draw(&count, at, 1., [1.; 4], emit);
+        }
     }
 }
 
@@ -685,13 +784,13 @@ mod tests {
         i.press(ICON);
         i.press(layout::DISPLAY + 1);
         i.press(4);
-        assert_eq!(i.hotbar[4], Some(Block::Dirt));
+        assert_eq!(i.hotbar[4], Some(Stack::one(Block::Dirt)));
         i.press(layout::DISPLAY + 1);
         i.press(6);
-        assert_eq!(i.hotbar[6], Some(Block::Dirt));
+        assert_eq!(i.hotbar[6], Some(Stack::one(Block::Dirt)));
         i.press(4);
         i.press(CLOSE);
-        assert_eq!(i.hotbar[4], Some(Block::Dirt));
+        assert_eq!(i.hotbar[4], Some(Stack::one(Block::Dirt)));
         i.press(6);
         assert_eq!(i.block(), Some(Block::Dirt));
     }
@@ -735,7 +834,7 @@ mod tests {
         assert_eq!(i.catalogue(1), None);
         i.press(layout::DISPLAY);
         i.press(5);
-        assert_eq!(i.hotbar[5], Some(Block::Dirt));
+        assert_eq!(i.hotbar[5], Some(Stack::one(Block::Dirt)));
         // Re-selecting the same tab leaves its query alone.
         i.press(TAB_SEARCH);
         assert_eq!(i.query, "terr");
@@ -752,7 +851,7 @@ mod tests {
         assert_eq!(i.at(slot_min(14) + Vec2::splat(8.)), Some(14));
         i.press(2);
         i.press(14);
-        assert_eq!(i.storage[5], Some(Block::Grass));
+        assert_eq!(i.storage[5], Some(Stack::one(Block::Grass)));
         assert_eq!(i.hotbar[2], None);
         i.press(14);
         i.press(TRASH);
@@ -767,8 +866,8 @@ mod tests {
         i.press(layout::DISPLAY + 1);
         i.press(0);
         i.toggle();
-        assert_eq!(i.hotbar[0], Some(Block::Dirt));
-        assert_eq!(i.hotbar[3], Some(Block::Stone));
+        assert_eq!(i.hotbar[0], Some(Stack::one(Block::Dirt)));
+        assert_eq!(i.hotbar[3], Some(Stack::one(Block::Stone)));
     }
 
     fn kit_test_dir(name: &str) -> std::path::PathBuf {
@@ -806,13 +905,13 @@ mod tests {
             i.toggle();
             i.press(35); // Process can disappear with the item on the cursor.
             assert_eq!(i.storage[26], None);
-            assert_eq!(i.held, Some(Block::Grass));
+            assert_eq!(i.held, Some(Stack::one(Block::Grass)));
         }
         let i = Inventory::with_storage(Some(&regions));
         assert_eq!(i.active, 8);
-        assert_eq!(i.hotbar[8], Some(Block::Dirt));
+        assert_eq!(i.hotbar[8], Some(Stack::one(Block::Dirt)));
         assert_eq!(i.hotbar[2], None);
-        assert_eq!(i.storage[26], Some(Block::Grass));
+        assert_eq!(i.storage[26], Some(Stack::one(Block::Grass)));
         assert!(i.held.is_none());
         assert_eq!(std::fs::read(other_save).unwrap(), b"separate terrain");
         drop(i);
@@ -873,8 +972,8 @@ mod tests {
         {
             let mut i = Inventory::with_storage(Some(&regions));
             assert_eq!(i.active, 5);
-            assert_eq!(i.hotbar[5], Some(Block::Stone));
-            assert_eq!(i.storage[0], Some(Block::Grass));
+            assert_eq!(i.hotbar[5], Some(Stack::one(Block::Stone)));
+            assert_eq!(i.storage[0], Some(Stack::one(Block::Grass)));
             i.toggle();
             i.press(TAB_SEARCH);
             i.press(QUERY_FIELD);
@@ -892,11 +991,89 @@ mod tests {
         }
         let i = Inventory::with_storage(Some(&regions));
         assert_eq!(i.active, 5);
-        assert_eq!(i.hotbar[6], Some(Block::OakLog));
-        assert_eq!(i.hotbar[7], Some(Block::OakPlanks));
-        assert!(std::fs::read(file).unwrap().starts_with(b"HZKIT002"));
+        assert_eq!(i.hotbar[6], Some(Stack::one(Block::OakLog)));
+        assert_eq!(i.hotbar[7], Some(Stack::one(Block::OakPlanks)));
+        assert!(std::fs::read(file).unwrap().starts_with(b"HZKIT003"));
         drop(i);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn crafted_stack_recovers_after_restart_before_delivery_to_a_slot() {
+        let root = kit_test_dir("craft-restart");
+        let regions = root.join("region");
+        let start = INPUT + 3;
+        let plank_stack = Stack {
+            block: Block::OakPlanks,
+            count: 4,
+        };
+        {
+            let mut i = Inventory::with_storage(Some(&regions));
+            i.toggle();
+            i.press(layout::DISPLAY + 3); // Oak log in the creative catalogue.
+            i.press(TAB_PLAYER);
+            i.press(i.at(craft_slot_min(start) + Vec2::splat(8.)).unwrap());
+            assert_eq!(i.craft[3], Some(Stack::one(Block::OakLog)));
+            assert_eq!(
+                oak_planks(&i.craft).map(|(_, output)| output),
+                Some(plank_stack)
+            );
+            i.press(i.at(craft_slot_min(RESULT) + Vec2::splat(8.)).unwrap());
+            assert_eq!(i.held, Some(plank_stack));
+            assert_eq!(i.craft, [None; 4]);
+        } // Simulates termination before putting away the result.
+        let mut i = Inventory::with_storage(Some(&regions));
+        assert_eq!(i.hotbar[3], Some(plank_stack));
+        assert_eq!(i.craft, [None; 4]);
+        assert!(i.held.is_none());
+        i.toggle();
+        i.press(TAB_PLAYER);
+        i.press(RESULT);
+        assert!(i.held.is_none());
+        drop(i);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn surplus_or_wrong_ingredients_do_not_yield_craft_and_stacks_merge() {
+        let mut i = Inventory::default();
+        i.toggle();
+        i.press(TAB_PLAYER);
+        i.craft[0] = Some(Stack {
+            block: Block::OakLog,
+            count: 2,
+        });
+        i.craft[1] = Some(Stack::one(Block::Dirt));
+        i.press(RESULT);
+        assert!(i.held.is_none());
+        assert_eq!(i.craft[0].unwrap().count, 2);
+        i.craft[1] = None;
+        for _ in 0..2 {
+            i.press(RESULT);
+            i.press(8);
+        }
+        assert_eq!(i.craft, [None; 4]);
+        assert_eq!(
+            i.hotbar[8],
+            Some(Stack {
+                block: Block::OakPlanks,
+                count: 8
+            })
+        );
+        assert!(i.held.is_none());
+    }
+
+    #[test]
+    fn full_storage_cannot_consume_craft_ingredients() {
+        let mut i = Inventory::default();
+        i.hotbar.fill(Some(Stack::one(Block::Stone)));
+        i.storage.fill(Some(Stack::one(Block::Stone)));
+        i.craft[0] = Some(Stack::one(Block::OakLog));
+        i.toggle();
+        i.press(TAB_PLAYER);
+        i.press(RESULT);
+        assert_eq!(i.craft[0], Some(Stack::one(Block::OakLog)));
+        assert!(i.held.is_none());
     }
 
     #[test]

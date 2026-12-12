@@ -15,6 +15,8 @@ mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
 #[cfg(feature = "horizon-mesh-probe")]
+mod demo_crafting;
+#[cfg(feature = "horizon-mesh-probe")]
 mod demo_save;
 #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
 mod flat_controls;

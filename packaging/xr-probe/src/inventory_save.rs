@@ -1,5 +1,9 @@
 //! On-device creative inventory. Does not read or write terrain or ZIP imports.
-use crate::{build_palette::Block, private_save};
+use crate::{
+    build_palette::Block,
+    demo_crafting::{CAPACITY, Stack},
+    private_save,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
@@ -9,15 +13,19 @@ use std::{
 
 const V1: &[u8; 8] = b"HZKIT001";
 const V2: &[u8; 8] = b"HZKIT002";
+const V3: &[u8; 8] = b"HZKIT003";
 const FILE: &str = "inventory.bin";
 const TEMP: &str = "inventory.tmp";
-const SIZE: usize = V1.len() + 1 + 9 + 27;
+const HEADER: usize = V1.len() + 1;
+const OLD_SIZE: usize = HEADER + 9 + 27;
+const SIZE: usize = HEADER + 2 * (9 + 27 + 4);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Snapshot {
-    pub(crate) hotbar: [Option<Block>; 9],
-    pub(crate) storage: [Option<Block>; 27],
+    pub(crate) hotbar: [Option<Stack>; 9],
+    pub(crate) storage: [Option<Stack>; 27],
     pub(crate) active: usize,
+    pub(crate) craft: [Option<Stack>; 4],
 }
 
 pub(crate) struct Store {
@@ -45,58 +53,94 @@ impl Store {
     pub(crate) fn commit(&self, snapshot: Snapshot) -> Result<()> {
         ensure!(snapshot.active < 9, "invalid active hotbar slot");
         let mut bytes = [0; SIZE];
-        let has_wood = snapshot
-            .hotbar
-            .iter()
-            .chain(&snapshot.storage)
-            .any(|slot| matches!(slot, Some(Block::OakLog | Block::OakPlanks)));
-        bytes[..V1.len()].copy_from_slice(if has_wood { V2 } else { V1 });
+        bytes[..V1.len()].copy_from_slice(V3);
         bytes[V1.len()] = snapshot.active as u8;
-        for (out, slot) in bytes[V1.len() + 1..]
-            .iter_mut()
-            .zip(snapshot.hotbar.into_iter().chain(snapshot.storage))
-        {
-            *out = match slot {
-                None => 0,
-                Some(Block::Stone) => 1,
-                Some(Block::Dirt) => 2,
-                Some(Block::Grass) => 3,
-                Some(Block::OakLog) => 4,
-                Some(Block::OakPlanks) => 5,
-            };
+        for (pair, slot) in bytes[HEADER..].chunks_exact_mut(2).zip(
+            snapshot
+                .hotbar
+                .into_iter()
+                .chain(snapshot.storage)
+                .chain(snapshot.craft),
+        ) {
+            if let Some(stack) = slot {
+                ensure!(
+                    (1..=CAPACITY).contains(&stack.count),
+                    "invalid creative stack count"
+                );
+                pair[0] = match stack.block {
+                    Block::Stone => 1,
+                    Block::Dirt => 2,
+                    Block::Grass => 3,
+                    Block::OakLog => 4,
+                    Block::OakPlanks => 5,
+                };
+                pair[1] = stack.count;
+            }
         }
         private_save::write(&self.dir, FILE, TEMP, &bytes)
     }
 }
 
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
+    let v3 = bytes.starts_with(V3);
+    let v2 = bytes.starts_with(V2);
     ensure!(
-        bytes.len() == SIZE && (bytes.starts_with(V1) || bytes.starts_with(V2)),
+        (v3 && bytes.len() == SIZE) || ((v2 || bytes.starts_with(V1)) && bytes.len() == OLD_SIZE),
         "unrecognised or truncated creative inventory"
     );
-    let v2 = bytes.starts_with(V2);
     let active = usize::from(bytes[V1.len()]);
     ensure!(active < 9, "invalid active hotbar slot");
-    let mut hotbar = [None; 9];
-    let mut storage = [None; 27];
-    for (out, &id) in hotbar
+    let mut snapshot = Snapshot {
+        hotbar: [None; 9],
+        storage: [None; 27],
+        craft: [None; 4],
+        active,
+    };
+    let stride = if v3 { 2 } else { 1 };
+    for (out, pair) in snapshot
+        .hotbar
         .iter_mut()
-        .chain(storage.iter_mut())
-        .zip(&bytes[V1.len() + 1..])
+        .chain(snapshot.storage.iter_mut())
+        .chain(snapshot.craft.iter_mut())
+        .zip(bytes[HEADER..].chunks_exact(stride))
     {
-        *out = match id {
-            0 => None,
-            1 => Some(Block::Stone),
-            2 => Some(Block::Dirt),
-            3 => Some(Block::Grass),
-            4 if v2 => Some(Block::OakLog),
-            5 if v2 => Some(Block::OakPlanks),
+        let id = pair[0];
+        let count = if v3 { pair[1] } else { u8::from(id != 0) };
+        let block = match id {
+            0 if count == 0 => continue,
+            1 => Block::Stone,
+            2 => Block::Dirt,
+            3 => Block::Grass,
+            4 if v2 || v3 => Block::OakLog,
+            5 if v2 || v3 => Block::OakPlanks,
             _ => anyhow::bail!("unknown creative inventory item"),
         };
+        ensure!(
+            (1..=CAPACITY).contains(&count),
+            "invalid creative stack count"
+        );
+        *out = Some(Stack { block, count });
     }
-    Ok(Snapshot {
-        hotbar,
-        storage,
-        active,
-    })
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn v2_wood_loads_as_single_items_and_v3_rejects_bad_counts() {
+        let mut v2 = [0; OLD_SIZE];
+        v2[..8].copy_from_slice(b"HZKIT002");
+        v2[9] = 4;
+        v2[10] = 5;
+        let old = decode(&v2).unwrap();
+        assert_eq!(old.hotbar[0], Some(Stack::one(Block::OakLog)));
+        assert_eq!(old.hotbar[1], Some(Stack::one(Block::OakPlanks)));
+        assert_eq!(old.craft, [None; 4]);
+        let mut invalid = [0; SIZE];
+        invalid[..8].copy_from_slice(b"HZKIT003");
+        invalid[9] = 5;
+        invalid[10] = 65;
+        assert!(decode(&invalid).is_err());
+    }
 }

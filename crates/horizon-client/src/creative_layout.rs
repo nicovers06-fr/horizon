@@ -42,3 +42,15 @@ pub fn inventory_slot_position(slot: usize) -> Option<(f32, f32)> {
         _ => None,
     }
 }
+
+/// InventoryMenu's 2×2 craft cells and its result (relative to its origin).
+pub fn personal_craft_slot_position(slot: usize) -> Option<(f32, f32)> {
+    match slot {
+        100..104 => Some((
+            98.0 + ((slot - 100) % 2) as f32 * 18.0,
+            18.0 + ((slot - 100) / 2) as f32 * 18.0,
+        )),
+        200 => Some((154.0, 28.0)),
+        _ => None,
+    }
+}

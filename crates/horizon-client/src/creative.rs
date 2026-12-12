@@ -278,6 +278,10 @@ pub fn item_group_key(id: &str) -> Option<&'static str> {
 mod layout;
 
 impl Creative {
+    pub fn personal_craft_slot_position(slot: usize) -> Option<(f32, f32)> {
+        layout::personal_craft_slot_position(slot)
+    }
+
     pub const WIDTH: f32 = layout::WIDTH;
     pub const HEIGHT: f32 = layout::HEIGHT;
     /// How far a tab row reaches outside the window, above or below it.

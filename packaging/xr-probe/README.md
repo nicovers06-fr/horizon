@@ -604,3 +604,14 @@ vertical or blue for horizontal placement. The phone also labels the
 predicted axis at the reticle. Both feedback and placement use the same
 clicked face. Cut ends have brighter wood and more distinct rings. The
 block state and save formats are unchanged.
+
+### 0.23.0: First personal crafting recipe
+
+Open **Sac** and put an oak log into any cell in the 2×2 crafting grid.
+Take the result, four oak planks, with a tap or the right-hand VR ray and
+put them in your inventory. Taking the result consumes one log; extra
+or incorrect ingredients disable the preview. The grid and result share
+the desktop personal-inventory coordinates, and output stacks can merge.
+Old single-item kits load as one per slot. The craft and storage contents
+are written as one private snapshot so a restart cannot duplicate a result.
+This is one built-in recipe in the creative demo, not the full recipe pack.
