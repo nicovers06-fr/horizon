@@ -270,3 +270,15 @@ To switch back, close the app and rename `origin.txt` to `origin.disabled`
 in that external directory. Your arena save remains in internal app storage.
 This milestone does not load a full world, gameplay, entities, mods, fluids,
 arbitrary block models, or Java game assets.
+
+### 0.6.1: Explore the sample from the headset, without a computer
+
+Update **Horizon XR World** in place with version code 9. On Quest Touch
+controllers, press **B on the right controller** to switch between your
+arena and the bundled sample. Press **B** again to return. Your arena and
+its save writer remain loaded; the sample has no writer. It is the same
+original terrain as the standalone fixture above, decoded in memory with
+Horizon, so no file copy, developer bridge, or Minecraft assets are needed.
+The view starts at the entrance each time you switch. The button uses the
+standard OpenXR path for Touch/PICO 4, with original bindings preserved if
+that path is unavailable. Physical verification is separate on each device.

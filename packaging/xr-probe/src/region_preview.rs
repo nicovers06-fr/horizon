@@ -13,10 +13,14 @@ use horizon_core::{
 };
 use horizon_world::{
     chunk::{BlockState, ChunkData, PalettedContainer},
-    region::RegionFile,
+    compression::Compression,
+    region::{ChunkRecord, RegionFile},
 };
 
-use crate::world::{X, Y, Z};
+use crate::{
+    bundled_sample,
+    world::{X, Y, Z},
+};
 
 const MAX_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 
@@ -47,6 +51,47 @@ impl Patch {
             .collect::<Result<Vec<_>, _>>()?;
         let [ox, oy, oz] = <[i32; 3]>::try_from(coords)
             .map_err(|_| anyhow::anyhow!("origin.txt needs X Y Z ground coordinates"))?;
+        let mut regions = HashMap::new();
+        let dir = world.join("region");
+        Self::from_chunks([ox, oy, oz], |key| {
+            let (cx, cz) = (key.x, key.z);
+            let region = (cx >> 5, cz >> 5);
+            let file = match regions.entry(region) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
+                    let meta = fs::symlink_metadata(&path)
+                        .with_context(|| format!("inspect region {}", path.display()))?;
+                    ensure!(meta.is_file() && meta.len() >= 8192, "invalid Anvil file");
+                    e.insert(RegionFile::open(&path)?)
+                }
+            };
+            // Only inline chunk records are supported by this preview.
+            let external = dir.join(format!("c.{cx}.{cz}.mcc"));
+            ensure!(
+                matches!(fs::symlink_metadata(external), Err(e) if e.kind() == io::ErrorKind::NotFound),
+                "external chunk payloads are not supported"
+            );
+            file.read(key)?.context("missing preview chunk")
+        }).map(Some)
+    }
+
+    pub(crate) fn bundled() -> Result<Self> {
+        Self::from_chunks([0, 64, 0], |key| {
+            let bytes =
+                bundled_sample::chunk(key.x, key.z).context("missing bundled terrain chunk")?;
+            Ok(ChunkRecord {
+                compression: Compression::Zlib,
+                compressed: bytes.to_vec(),
+                timestamp: 0,
+            })
+        })
+    }
+
+    fn from_chunks(
+        [ox, oy, oz]: [i32; 3],
+        mut record: impl FnMut(ChunkPos) -> Result<ChunkRecord>,
+    ) -> Result<Self> {
         ensure!(
             (-29_999_980..=29_999_980).contains(&ox)
                 && (-29_999_980..=29_999_980).contains(&oz)
@@ -54,35 +99,14 @@ impl Patch {
             "preview coordinates outside Overworld bounds"
         );
 
-        let mut regions = HashMap::new();
         let mut cells = HashMap::new();
-        let dir = world.join("region");
         let local = |x: i32, y: i32, z: i32| BlockPos::new(ox + x, oy + y + 1, oz + z);
         let first = local(*X.start(), *Y.start(), *Z.start());
         let last = local(*X.end(), *Y.end(), *Z.end());
         for cx in first.chunk().x..=last.chunk().x {
             for cz in first.chunk().z..=last.chunk().z {
                 let key = ChunkPos::new(cx, cz);
-                let region = (cx >> 5, cz >> 5);
-                let file = match regions.entry(region) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
-                        let meta = fs::symlink_metadata(&path)
-                            .with_context(|| format!("inspect region {}", path.display()))?;
-                        ensure!(meta.is_file() && meta.len() >= 8192, "invalid Anvil file");
-                        e.insert(RegionFile::open(&path)?)
-                    }
-                };
-                // External chunk payloads are not needed for this prototype. Fail
-                // closed rather than following an arbitrary .mcc file.
-                let external = dir.join(format!("c.{cx}.{cz}.mcc"));
-                ensure!(
-                    matches!(fs::symlink_metadata(external), Err(e) if e.kind() == io::ErrorKind::NotFound),
-                    "external chunk payloads are not supported"
-                );
-                let record = file.read(key)?.context("missing preview chunk")?;
-                let root = record.nbt(Limits {
+                let root = record(key)?.nbt(Limits {
                     max_bytes: MAX_CHUNK_BYTES,
                     max_nodes: 100_000,
                     max_depth: 64,
@@ -152,7 +176,7 @@ impl Patch {
                 }),
             "preview origin needs floor and clearance around the player"
         );
-        Ok(Some(patch))
+        Ok(patch)
     }
 }
 
@@ -182,7 +206,7 @@ fn material(tag: &Tag) -> Result<Option<u16>> {
 mod tests {
     use super::*;
     use horizon_core::nbt::{JavaString, NamedTag};
-    use horizon_world::{DATA_VERSION, compression::Compression, region::ChunkRecord};
+    use horizon_world::DATA_VERSION;
 
     struct Fixture(std::path::PathBuf);
 

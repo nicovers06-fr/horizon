@@ -1,6 +1,8 @@
 #![cfg(any(target_os = "linux", target_os = "android"))]
 
 #[cfg(feature = "horizon-mesh-probe")]
+mod bundled_sample;
+#[cfg(feature = "horizon-mesh-probe")]
 mod chunk_mesh;
 #[cfg(feature = "horizon-chunk-probe")]
 mod chunks;
@@ -152,6 +154,14 @@ pub fn run(
             1
         }
     };
+    #[cfg(feature = "horizon-mesh-probe")]
+    let mut sample = match world::SampleSwitch::new() {
+        Ok(sample) => Some(sample),
+        Err(error) => {
+            info(format_args!("Bundled terrain rejected: {error:#}"));
+            None
+        }
+    };
     #[cfg(feature = "horizon-world-probe")]
     pass.set_world_mesh(&arena.mesh());
     #[cfg(feature = "horizon-render-probe")]
@@ -193,6 +203,10 @@ pub fn run(
                     #[cfg(feature = "horizon-world-probe")]
                     if !focused {
                         player.pause();
+                        #[cfg(feature = "horizon-mesh-probe")]
+                        if let Some(sample) = &mut sample {
+                            sample.update(None, &mut arena);
+                        }
                     }
                     match state {
                         xr::SessionState::READY if !running => {
@@ -255,6 +269,10 @@ pub fn run(
             {
                 #[cfg(feature = "horizon-world-probe")]
                 player.pause();
+                #[cfg(feature = "horizon-mesh-probe")]
+                if let Some(sample) = &mut sample {
+                    sample.update(None, &mut arena);
+                }
                 return Ok(None);
             }
             let hands = if focused {
@@ -302,6 +320,18 @@ pub fn run(
                 if recenter {
                     pending_recenter = None;
                 }
+                #[cfg(feature = "horizon-mesh-probe")]
+                let recenter = {
+                    let switched = sample
+                        .as_mut()
+                        .is_some_and(|sample| sample.update(hands[1].preview_button, &mut arena));
+                    if switched {
+                        player.pause();
+                        pass.set_world_mesh(&arena.mesh());
+                        info(format_args!("Switched Horizon XR scene"));
+                    }
+                    recenter || switched
+                };
                 player.tick(
                     &arena,
                     midpoint,
@@ -332,6 +362,13 @@ pub fn run(
                 let highlight = hit(&arena).map(|h| world::Arena::center(h.cell));
                 (tracking, highlight)
             };
+            #[cfg(feature = "horizon-mesh-probe")]
+            let (storage_fault, preview_fault) =
+                if sample.as_ref().is_some_and(|sample| sample.active) {
+                    (0, false)
+                } else {
+                    (storage_fault, preview_fault)
+                };
             #[cfg(feature = "horizon-world-probe")]
             let center = world::ORIGIN;
             for (eye, view) in eyes.iter_mut().zip(&eyes_now) {
@@ -551,6 +588,8 @@ impl<'a> Eye<'a> {
 struct Hand {
     pose: Option<xr::Posef>,
     pressed: bool,
+    #[cfg(feature = "horizon-mesh-probe")]
+    preview_button: Option<bool>,
     #[cfg(feature = "horizon-world-probe")]
     axis: glam::Vec2,
     #[cfg(feature = "horizon-world-probe")]
@@ -561,6 +600,8 @@ struct Controls {
     set: xr::ActionSet,
     pose: xr::Action<xr::Posef>,
     select: xr::Action<bool>,
+    #[cfg(feature = "horizon-mesh-probe")]
+    preview_button: xr::Action<bool>,
     users: [xr::Path; 2],
     spaces: [xr::Space; 2],
     #[cfg(feature = "horizon-world-probe")]
@@ -585,6 +626,9 @@ impl Controls {
         ];
         let pose = set.create_action::<xr::Posef>("grip", "Controller grip", &users)?;
         let select = set.create_action::<bool>("select", "Test trigger", &users)?;
+        #[cfg(feature = "horizon-mesh-probe")]
+        let preview_button =
+            set.create_action::<bool>("preview", "Toggle sample terrain", &users[1..])?;
         #[cfg(feature = "horizon-world-probe")]
         let axes = set.create_action::<xr::Vector2f>("axes", "Walk and snap turn", &users)?;
         #[cfg(feature = "horizon-world-probe")]
@@ -641,9 +685,25 @@ impl Controls {
                 }
                 bindings
             };
-            match instance
-                .suggest_interaction_profile_bindings(instance.string_to_path(profile)?, &bindings)
-            {
+            let profile_path = instance.string_to_path(profile)?;
+            #[cfg(feature = "horizon-mesh-probe")]
+            let bindings = {
+                let mut bindings = bindings;
+                if !profile.starts_with("/interaction_profiles/khr/") {
+                    let b = instance.string_to_path("/user/hand/right/input/b/click")?;
+                    bindings.push(xr::Binding::new(&preview_button, b));
+                    match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
+                        Ok(()) => continue,
+                        // Preserve the established controls on runtimes that omit B.
+                        Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
+                            bindings.pop();
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                bindings
+            };
+            match instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
                 Ok(()) => {}
                 Err(xr::sys::Result::ERROR_PATH_UNSUPPORTED) => {
                     info(format_args!("Profile not exposed: {profile}"))
@@ -665,6 +725,8 @@ impl Controls {
             set,
             pose,
             select,
+            #[cfg(feature = "horizon-mesh-probe")]
+            preview_button,
             users,
             spaces,
             #[cfg(feature = "horizon-world-probe")]
@@ -726,6 +788,11 @@ impl Controls {
             }
             let select = self.select.state(session, self.users[i])?;
             hand.pressed = select.is_active && select.current_state;
+        }
+        #[cfg(feature = "horizon-mesh-probe")]
+        {
+            let state = self.preview_button.state(session, self.users[1])?;
+            hands[1].preview_button = state.is_active.then_some(state.current_state);
         }
         Ok(hands)
     }

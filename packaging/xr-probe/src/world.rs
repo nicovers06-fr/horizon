@@ -27,6 +27,44 @@ pub(crate) struct Arena {
     preview: Option<crate::region_preview::Patch>,
 }
 
+/// Keep the launch scene, including its writer and pending saves, resident.
+#[cfg(feature = "horizon-mesh-probe")]
+pub(crate) struct SampleSwitch {
+    alternate: Arena,
+    pub(crate) active: bool,
+    armed: bool,
+}
+
+#[cfg(feature = "horizon-mesh-probe")]
+impl SampleSwitch {
+    pub(crate) fn new() -> anyhow::Result<Self> {
+        let alternate = Arena {
+            preview: Some(crate::region_preview::Patch::bundled()?),
+            ..Arena::default()
+        };
+        Ok(Self {
+            alternate,
+            active: false,
+            armed: false,
+        })
+    }
+
+    /// Require a release after focus is lost; one switch per B press.
+    pub(crate) fn update(&mut self, button: Option<bool>, scene: &mut Arena) -> bool {
+        match button {
+            None => self.armed = false,
+            Some(false) => self.armed = true,
+            Some(true) if std::mem::take(&mut self.armed) => {
+                std::mem::swap(scene, &mut self.alternate);
+                self.active = !self.active;
+                return true;
+            }
+            Some(true) => {}
+        }
+        false
+    }
+}
+
 #[cfg(feature = "horizon-chunk-probe")]
 impl Default for Arena {
     fn default() -> Self {
@@ -353,6 +391,49 @@ fn horizontal(v: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    fn sample_button_is_edge_triggered_preserves_arena_and_never_edits_preview() {
+        let mut scene = Arena::default();
+        let mut sample = SampleSwitch::new().unwrap();
+        let cell = [1, 0, -6];
+        scene.set(cell, Some(3));
+        scene.persist(cell);
+        let arena_mesh = scene.mesh();
+        assert!(
+            !sample.update(Some(true), &mut scene),
+            "latch must first see a release"
+        );
+        assert!(!sample.update(Some(false), &mut scene));
+        assert!(sample.update(Some(true), &mut scene));
+        assert!(sample.active);
+        assert!(scene.is_preview());
+        assert_eq!(scene.voxel([0, 2, -8]), Some(3), "bundled stone wall");
+        assert_eq!(scene.voxel([0, -1, 0]), Some(2), "bundled floor pattern");
+        assert_eq!(scene.voxel(cell), None);
+        let hit = Hit {
+            cell: [0, 2, -8],
+            prior: Some([0, 2, -7]),
+        };
+        assert!(!scene.edit(hit, false, Vec3::ZERO));
+        assert_eq!(scene.voxel([0, 2, -8]), Some(3));
+        assert!(
+            !sample.update(Some(true), &mut scene),
+            "held button must not repeat"
+        );
+        assert!(!sample.update(None, &mut scene));
+        assert!(
+            !sample.update(Some(true), &mut scene),
+            "held button after resume must not toggle"
+        );
+        sample.update(Some(false), &mut scene);
+        assert!(sample.update(Some(true), &mut scene));
+        assert!(!sample.active);
+        assert!(!scene.is_preview());
+        assert_eq!(scene.voxel(cell), Some(3));
+        assert_eq!(scene.mesh(), arena_mesh);
+    }
+
     #[test]
     fn aligns_to_initial_heading_and_snap_turn_preserves_head_position() {
         let arena = Arena::default();

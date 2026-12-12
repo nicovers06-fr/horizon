@@ -150,3 +150,12 @@ See [XR probe instructions](../packaging/xr-probe/README.md#xr-03d-read-only-anv
 for generating an original sample or using a copied save. Complete
 registry-driven rendering, simulation, asset preparation and streaming
 are still separate work.
+
+### Phone-only Quest sample (0.6.1)
+
+The packaged sample consists of the same original, Zlib-compressed chunk
+records as the generated Anvil fixture. It goes through the same bounded
+chunk decoder without needing external files. B on the right Touch/PICO 4
+controller swaps the live arena and the read-only sample; returning restores
+the same in-memory arena and background writer. The optional file-based
+preview remains available. No developer bridge is needed for the sample.

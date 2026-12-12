@@ -631,12 +631,30 @@ mod gpu_test {
     #[test]
     #[ignore = "requires a CPU Vulkan driver; run with --ignored and validation layers"]
     fn renders_both_eyes_and_copies_to_vulkan_images() {
+        check_eye_images(
+            #[cfg(feature = "horizon-world-probe")]
+            crate::world::Arena::default(),
+        );
+    }
+
+    #[cfg(feature = "horizon-mesh-probe")]
+    #[test]
+    #[ignore = "requires a CPU Vulkan driver; run with --ignored and validation layers"]
+    fn renders_both_eyes_of_the_bundled_preview() {
+        let mut arena = crate::world::Arena::default();
+        let mut sample = crate::world::SampleSwitch::new().unwrap();
+        sample.update(Some(false), &mut arena);
+        assert!(sample.update(Some(true), &mut arena));
+        check_eye_images(arena);
+    }
+
+    fn check_eye_images(#[cfg(feature = "horizon-world-probe")] arena: crate::world::Arena) {
         let graphics = Graphics::software_test_device().unwrap();
         let pass = Pass::new(&graphics, vk::Format::R8G8B8A8_UNORM).unwrap();
         #[cfg(feature = "horizon-world-probe")]
         let pass = {
             let mut pass = pass;
-            pass.set_world_mesh(&crate::world::Arena::default().mesh());
+            pass.set_world_mesh(&arena.mesh());
             pass
         };
         let gpu = pass.gpu;
