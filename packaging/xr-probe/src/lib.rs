@@ -2,6 +2,8 @@
 
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
 mod android_flat;
+#[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
+mod android_form_factor;
 #[cfg(all(feature = "horizon-mesh-probe", target_os = "android"))]
 mod android_preview;
 #[cfg(all(feature = "horizon-startup-diagnostics", target_os = "android"))]

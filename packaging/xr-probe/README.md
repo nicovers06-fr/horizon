@@ -664,3 +664,13 @@ after the first stereo frame is submitted, or immediately after selecting the
 flat renderer. The file contains no world data and is not transmitted.
 If the file is absent, native entry or Downloads publication may not have
 happened. The normal APK does not create reports.
+
+### 0.25.3: Preserve immersive startup on Quest and PICO
+
+A Quest 3 startup report showed the phone renderer being selected before
+OpenXR. Android's generic head-tracking feature and UI-mode queries alone
+do not identify every headset at native startup. Recognize Quest and PICO
+hardware from Android build identity as well, using the headset OEM names
+also found in [ALVR's device detection](https://github.com/alvr-org/ALVR/blob/master/alvr/system_info/src/lib.rs).
+Normal Android phones still take the touch path. The app ID, manifest launch
+mode, save formats, and Linux OpenXR startup are unchanged.

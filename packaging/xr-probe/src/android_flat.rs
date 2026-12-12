@@ -10,11 +10,12 @@ use anyhow::{Context, Result};
 use glam::{Mat4, Vec2, Vec3};
 use jni::{
     JavaVM, jni_sig, jni_str,
-    objects::{JObject, JValue},
+    objects::{JObject, JString, JValue},
     refs::Global,
 };
 
 use crate::{
+    android_form_factor::known_headset,
     build_palette::Block,
     flat_controls::{Action, Controls, Layout},
     flat_surface::android_surface_target,
@@ -30,6 +31,30 @@ pub(crate) fn is_headset(app: &AndroidApp) -> Result<bool> {
         let raw = app.activity_as_ptr().cast();
         // SAFETY: android-activity owns this global reference for android_main.
         let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        let mut identity = [String::new(), String::new(), String::new(), String::new()];
+        for (value, field) in identity.iter_mut().zip([
+            jni_str!("MANUFACTURER"),
+            jni_str!("BRAND"),
+            jni_str!("DEVICE"),
+            jni_str!("MODEL"),
+        ]) {
+            let field = env
+                .get_static_field(
+                    jni_str!("android/os/Build"),
+                    field,
+                    jni_sig!("Ljava/lang/String;"),
+                )?
+                .l()?;
+            if !field.is_null() {
+                let field = env.cast_local::<JString>(field)?;
+                *value = field.try_to_string(env)?;
+            }
+        }
+        let [manufacturer, brand, device, model] = &identity;
+        // On the Quest launcher, both generic Android VR checks can be false.
+        if known_headset(manufacturer, brand, device, model) {
+            return Ok(true);
+        }
         let pm = env
             .call_method(
                 &activity,
