@@ -72,8 +72,13 @@ fi
 cargo build --locked --release --lib --target aarch64-linux-android "${args[@]}"
 : "${XR_LOADER_AAR:=$work/openxr-loader.aar}"
 if [[ ! -f $XR_LOADER_AAR ]]; then
-  curl -fsSL --retry 2 -o "$XR_LOADER_AAR" \
-    https://repo.maven.apache.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.65/openxr_loader_for_android-1.1.65.aar
+  # Both hosts serve Maven Central. Keep the checksum below authoritative
+  # even when GitHub-hosted runners hit a rate limit on the primary host.
+  coordinate=org/khronos/openxr/openxr_loader_for_android/1.1.65/openxr_loader_for_android-1.1.65.aar
+  curl -fsSL --connect-timeout 10 --max-time 60 -o "$XR_LOADER_AAR" \
+    "https://repo.maven.apache.org/maven2/$coordinate" || \
+  curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -o "$XR_LOADER_AAR" \
+    "https://repo1.maven.org/maven2/$coordinate"
 fi
 printf '%s  %s\n' a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643 "$XR_LOADER_AAR" | sha256sum --check
 unzip -p "$XR_LOADER_AAR" jni/arm64-v8a/libopenxr_loader.so > "$work/libopenxr_loader.so"
