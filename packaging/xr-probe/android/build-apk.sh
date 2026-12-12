@@ -69,18 +69,9 @@ elif [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
       -e 's/Horizon XR Probe/Horizon XR Render Probe/' "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-render-probe-debug.apk
 fi
-cargo build --locked --release --lib --target aarch64-linux-android "${args[@]}"
 : "${XR_LOADER_AAR:=$work/openxr-loader.aar}"
-if [[ ! -f $XR_LOADER_AAR ]]; then
-  # Both hosts serve Maven Central. Keep the checksum below authoritative
-  # even when GitHub-hosted runners hit a rate limit on the primary host.
-  coordinate=org/khronos/openxr/openxr_loader_for_android/1.1.65/openxr_loader_for_android-1.1.65.aar
-  curl -fsSL --connect-timeout 10 --max-time 60 -o "$XR_LOADER_AAR" \
-    "https://repo.maven.apache.org/maven2/$coordinate" || \
-  curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -o "$XR_LOADER_AAR" \
-    "https://repo1.maven.org/maven2/$coordinate"
-fi
-printf '%s  %s\n' a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643 "$XR_LOADER_AAR" | sha256sum --check
+"$root/android/prepare-openxr-loader.sh" "$XR_LOADER_AAR"
+cargo build --locked --release --lib --target aarch64-linux-android "${args[@]}"
 unzip -p "$XR_LOADER_AAR" jni/arm64-v8a/libopenxr_loader.so > "$work/libopenxr_loader.so"
 unzip -p "$XR_LOADER_AAR" META-INF/LICENSE > "$work/OpenXR-Loader-LICENSE.txt"
 "$tools/aapt2" link -I "$platform" --manifest "$manifest" -o "$work/base.apk"

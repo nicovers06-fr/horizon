@@ -110,6 +110,15 @@ jobs:
           fi
           "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724' 'build-tools;35.0.0' 'platforms;android-35'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - name: Set shared Android loader path
+        run: echo "XR_LOADER_AAR=$RUNNER_TEMP/horizon-openxr-loader.aar" >> "$GITHUB_ENV"
+      - name: Cache pinned public OpenXR loader
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/horizon-openxr-loader.aar
+          key: xr-openxr-loader-${{ hashFiles('packaging/xr-probe/android/prepare-openxr-loader.sh') }}
+      - name: Prepare and verify OpenXR loader
+        run: packaging/xr-probe/android/prepare-openxr-loader.sh "$XR_LOADER_AAR"
       - name: Build and verify debug APK
         run: packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
       - name: Install Zig cross-linker
