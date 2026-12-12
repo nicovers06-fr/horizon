@@ -137,6 +137,8 @@ pub(crate) struct Pass<'a> {
     globals: wgpu::Buffer,
     lines: wgpu::Buffer,
     copy: CopyPass<'a>,
+    #[cfg(feature = "horizon-terrain-probe")]
+    terrain: crate::terrain::Terrain,
 }
 
 pub(crate) struct Target<'a> {
@@ -145,6 +147,8 @@ pub(crate) struct Target<'a> {
     source: vk::Image,
     // Prevent any texture from outliving the Vulkan device it was created on.
     _gpu: &'a Gpu,
+    #[cfg(feature = "horizon-terrain-probe")]
+    depth: wgpu::TextureView,
 }
 
 impl<'a> Pass<'a> {
@@ -178,7 +182,10 @@ impl<'a> Pass<'a> {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 ..Default::default()
             },
+            #[cfg(not(feature = "horizon-terrain-probe"))]
             depth_stencil: None,
+            #[cfg(feature = "horizon-terrain-probe")]
+            depth_stencil: Some(crate::terrain::depth_state(false)),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -210,6 +217,8 @@ impl<'a> Pass<'a> {
                 resource: globals.as_entire_binding(),
             }],
         });
+        #[cfg(feature = "horizon-terrain-probe")]
+        let terrain = crate::terrain::Terrain::new(device, &gpu.queue, format);
         if let Some(error) = pollster::block_on(checks.pop()) {
             anyhow::bail!("Horizon line pipeline: {error}");
         }
@@ -222,6 +231,8 @@ impl<'a> Pass<'a> {
             globals,
             lines,
             copy: CopyPass::new(graphics)?,
+            #[cfg(feature = "horizon-terrain-probe")]
+            terrain,
         })
     }
 
@@ -252,11 +263,28 @@ impl<'a> Pass<'a> {
                 .context("eye output is not Vulkan")?
                 .raw_handle()
         };
+        #[cfg(feature = "horizon-terrain-probe")]
+        let depth = self
+            .gpu
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Horizon XR eye depth"),
+                size: texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::terrain::DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         Ok(Target {
             extent,
             texture,
             source,
             _gpu: self.gpu,
+            #[cfg(feature = "horizon-terrain-probe")]
+            depth,
         })
     }
 
@@ -266,6 +294,7 @@ impl<'a> Pass<'a> {
         destination: u64,
         vk_vp: Mat4,
         cubes: &[Cube],
+        #[cfg(feature = "horizon-terrain-probe")] terrain_view: Option<(Vec3, Vec3)>,
     ) -> Result<()> {
         ensure!(cubes.len() <= 3, "too many diagnostic cubes");
         let queue = &self.gpu.queue;
@@ -273,6 +302,29 @@ impl<'a> Pass<'a> {
         // The raw probe projection flips Y for a positive Vulkan viewport.
         // WGSL's clip convention is up; its Vulkan backend performs the flip itself.
         let vp = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * vk_vp;
+        #[cfg(feature = "horizon-terrain-probe")]
+        let vp = crate::terrain::reverse(vp);
+        #[cfg(feature = "horizon-terrain-probe")]
+        if let Some((eye, anchor)) = terrain_view {
+            self.terrain.stage(queue, vp, eye, anchor);
+        }
+        let clear = wgpu::Color {
+            r: 0.02,
+            g: 0.035,
+            b: 0.06,
+            a: 1.0,
+        };
+        #[cfg(feature = "horizon-terrain-probe")]
+        let clear = if terrain_view.is_some() {
+            wgpu::Color {
+                r: 0.23,
+                g: 0.46,
+                b: 0.71,
+                a: 1.0,
+            }
+        } else {
+            clear
+        };
         let mut data = [0; 80];
         for (dest, v) in data
             .chunks_exact_mut(4)
@@ -288,7 +340,9 @@ impl<'a> Pass<'a> {
         queue.write_buffer(&self.globals, 0, &data);
         let mut data = [0; 3 * 12 * 32];
         let line_count = write_lines(cubes, &mut data);
-        queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);
+        if line_count != 0 {
+            queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);
+        }
 
         let view = target.texture.create_view(&Default::default());
         let mut encoder =
@@ -301,17 +355,25 @@ impl<'a> Pass<'a> {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.02,
-                            g: 0.035,
-                            b: 0.06,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                #[cfg(feature = "horizon-terrain-probe")]
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
+            #[cfg(feature = "horizon-terrain-probe")]
+            if terrain_view.is_some() {
+                self.terrain.draw(&mut pass);
+            }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_vertex_buffer(0, self.lines.slice(..));
@@ -607,7 +669,15 @@ mod gpu_test {
             let dst = unsafe { destination.as_hal::<Vulkan>().unwrap().raw_handle() };
             let vp = crate::math::projection(fov, 0.05, 100.)
                 * Mat4::from_translation(Vec3::new(-eye, 0., 0.));
-            pass.draw(&target, dst.as_raw(), vp, &[cube]).unwrap();
+            pass.draw(
+                &target,
+                dst.as_raw(),
+                vp,
+                &[cube],
+                #[cfg(feature = "horizon-terrain-probe")]
+                Some((Vec3::new(eye, 0., 0.), Vec3::new(-0.26, -1.35, -4.8))),
+            )
+            .unwrap();
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Test-only pixel readback"),
                 size: (size.width * size.height * 4) as u64,
@@ -636,6 +706,19 @@ mod gpu_test {
                 .unwrap();
             rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
             let bytes = slice.get_mapped_range().unwrap();
+            #[cfg(feature = "horizon-terrain-probe")]
+            {
+                let greens = bytes
+                    .chunks_exact(4)
+                    .filter(|c| {
+                        c[1] > c[0].saturating_add(c[0] / 3) && c[1] > c[2].saturating_add(35)
+                    })
+                    .count();
+                assert!(
+                    greens > 120,
+                    "expected the Horizon grass terrain in the rendered image, found {greens} green pixels"
+                );
+            }
             let (sum, count, sum_y) = bytes
                 .chunks_exact(4)
                 .enumerate()

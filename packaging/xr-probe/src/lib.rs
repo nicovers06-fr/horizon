@@ -3,6 +3,8 @@
 #[cfg(feature = "horizon-render-probe")]
 mod interop;
 mod math;
+#[cfg(feature = "horizon-terrain-probe")]
+mod terrain;
 mod vulkan;
 
 use std::time::Duration;
@@ -105,7 +107,12 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
     let mut running = false;
     let mut focused = false;
     let mut exit_requested = None;
+    #[cfg(not(feature = "horizon-terrain-probe"))]
     let mut center = Vec3::new(0.0, 0.0, -2.0);
+    #[cfg(feature = "horizon-terrain-probe")]
+    let mut center = Vec3::new(-0.26, -1.35, -4.8);
+    #[cfg(feature = "horizon-terrain-probe")]
+    let mut place_terrain = true;
     let mut pending_recenter = None;
     let mut last_pressed = false;
     let mut frame_count: u64 = 0;
@@ -181,9 +188,12 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                 [Hand::default(), Hand::default()]
             };
             let pressed = hands.iter().all(|h| h.pressed);
-            if pending_recenter.is_some_and(|change| time.as_nanos() >= change.as_nanos())
-                || pressed && !last_pressed
-            {
+            let recenter = pending_recenter
+                .is_some_and(|change| time.as_nanos() >= change.as_nanos())
+                || pressed && !last_pressed;
+            #[cfg(feature = "horizon-terrain-probe")]
+            let recenter = recenter || std::mem::take(&mut place_terrain);
+            if recenter {
                 let left = math::pose(eyes_now[0].pose);
                 let right = math::pose(eyes_now[1].pose);
                 let midpoint = (left.w_axis.truncate() + right.w_axis.truncate()) * 0.5;
@@ -191,14 +201,23 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                 let horizontal = Vec3::new(forward.x, 0.0, forward.z)
                     .try_normalize()
                     .unwrap_or(Vec3::NEG_Z);
-                center = midpoint + horizontal * 2.0;
+                #[cfg(not(feature = "horizon-terrain-probe"))]
+                {
+                    center = midpoint + horizontal * 2.0;
+                }
+                #[cfg(feature = "horizon-terrain-probe")]
+                {
+                    center = midpoint + horizontal * 4.8 + Vec3::new(-0.26, -1.35, 0.);
+                }
                 pending_recenter = None;
                 info(format_args!("Probe recentered"));
             }
             last_pressed = pressed;
             for (eye, view) in eyes.iter_mut().zip(&eyes_now) {
-                let vp = math::projection(view.fov, 0.05, 100.) * math::pose(view.pose).inverse();
+                let eye_pose = math::pose(view.pose);
+                let vp = math::projection(view.fov, 0.05, 100.) * eye_pose.inverse();
                 let mut cubes = Vec::with_capacity(3);
+                #[cfg(not(feature = "horizon-terrain-probe"))]
                 cubes.push(Cube {
                     model: Mat4::from_translation(center),
                     color: [0.2, 1., 0.7, 1.],
@@ -216,7 +235,13 @@ pub fn run(platform: &Platform, mut stop: impl FnMut() -> bool) -> Result<()> {
                         });
                     }
                 }
-                eye.draw(&pass, vp, &cubes)?;
+                eye.draw(
+                    &pass,
+                    vp,
+                    &cubes,
+                    #[cfg(feature = "horizon-terrain-probe")]
+                    (eye_pose.w_axis.truncate(), center),
+                )?;
             }
             Ok(Some(eyes_now))
         })();
@@ -321,7 +346,13 @@ impl<'a> Eye<'a> {
         })
     }
 
-    fn draw(&mut self, pass: &Pass<'_>, vp: Mat4, cubes: &[Cube]) -> Result<()> {
+    fn draw(
+        &mut self,
+        pass: &Pass<'_>,
+        vp: Mat4,
+        cubes: &[Cube],
+        #[cfg(feature = "horizon-terrain-probe")] terrain_view: (Vec3, Vec3),
+    ) -> Result<()> {
         let i = self.chain.acquire_image()? as usize;
         self.chain.wait_image(xr::Duration::INFINITE)?;
         #[cfg(not(feature = "horizon-render-probe"))]
@@ -335,7 +366,16 @@ impl<'a> Eye<'a> {
             .images
             .get(i)
             .context("invalid acquired image index")
-            .and_then(|image| pass.draw(&self.target, *image, vp, cubes));
+            .and_then(|image| {
+                pass.draw(
+                    &self.target,
+                    *image,
+                    vp,
+                    cubes,
+                    #[cfg(feature = "horizon-terrain-probe")]
+                    Some(terrain_view),
+                )
+            });
         let released = self.chain.release_image();
         result?;
         released?;

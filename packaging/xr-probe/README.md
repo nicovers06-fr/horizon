@@ -96,3 +96,31 @@ returns after opening and closing the system menu. On Android,
 screen/exit. The assets-free CPU Vulkan test exercises the same wgpu shader
 and native copy barriers using simulated swapchain images. It does not test
 a headset compositor or confirm compatibility on any particular device.
+
+## XR-02b: First visible terrain
+
+```bash
+XR_HORIZON_TERRAIN_PROBE=1 ./android/build-apk.sh out
+XR_HORIZON_TERRAIN_PROBE=1 ./build-frame.sh out
+cargo +1.95.0 test --locked --features horizon-terrain-probe
+```
+
+Open **Horizon XR Terrain**. The build reuses the XR-02a render package ID
+at version 2 (use the same developer test key to update it); the original
+XR-01 probe has a different ID and remains installed. The arm64 Steam Frame
+build is `horizon-xr-terrain-arm64`.
+
+Look ahead and slightly down: a small stepped island of grass, clay and stone
+should stay fixed in space when you move your head. On first launch turn to
+a clear direction and squeeze both triggers together to place it in front of
+you. Test both controller markers and opening/closing the system menu. The
+scene is stationary and deliberately has no artificial locomotion, collision,
+editing, saves, downloads or networking. These are original diagnostic
+textures, not Minecraft assets. No desktop machine is required at runtime.
+
+The probe draws the opaque stages of the actual Horizon terrain shader with
+the production vertex layout, one cached exterior-face mesh, per-eye
+projection and reversed depth, through the Vulkan/OpenXR path tested in
+XR-02a. Shader reflection at build time provides the uniform offsets. The
+software GPU test checks that terrain pixels are present and that the hands'
+stereo parallax is preserved. It is not a headset performance benchmark.

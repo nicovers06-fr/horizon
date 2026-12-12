@@ -2,6 +2,8 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/cube.wgsl");
+    #[cfg(feature = "horizon-terrain-probe")]
+    terrain_abi();
     let source = include_str!("src/cube.wgsl");
     let module = naga::front::wgsl::parse_str(source)
         .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
@@ -21,6 +23,56 @@ fn main() {
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("cube.spv"),
         bytes,
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "horizon-terrain-probe")]
+fn terrain_abi() {
+    // Derive offsets from the actual shader so changes to Horizon's desktop
+    // uniforms cannot silently shift the corresponding XR fields.
+    let path = "../../crates/horizon-client-render/src/terrain.wgsl";
+    println!("cargo:rerun-if-changed={path}");
+    println!("cargo:rerun-if-changed=src/terrain_shader.wgsl.rs");
+    let shader = include!("src/terrain_shader.wgsl.rs");
+    let module = naga::front::wgsl::parse_str(shader)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(shader)));
+    let globals = module
+        .types
+        .iter()
+        .find_map(|(_, t)| {
+            if t.name.as_deref() == Some("Globals")
+                && let naga::TypeInner::Struct { members, span } = &t.inner
+            {
+                return Some((members, span));
+            }
+            None
+        })
+        .expect("Horizon terrain Globals struct");
+    let mut abi = format!("const SIZE: usize = {};\n", globals.1);
+    for (name, width) in [
+        ("view_proj", 64),
+        ("fog_color", 16),
+        ("fog", 16),
+        ("filtering", 16),
+        ("view_origin", 16),
+    ] {
+        let i = globals
+            .0
+            .iter()
+            .position(|m| m.name.as_deref() == Some(name))
+            .expect(name);
+        let offset = globals.0[i].offset;
+        let end = globals.0.get(i + 1).map_or(*globals.1, |m| m.offset);
+        assert_eq!(end - offset, width, "Horizon uniform ABI changed: {name}");
+        abi.push_str(&format!(
+            "const {}: usize = {offset};\n",
+            name.to_ascii_uppercase()
+        ));
+    }
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("terrain_abi.rs"),
+        abi,
     )
     .unwrap();
 }

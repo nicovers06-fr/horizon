@@ -20,7 +20,10 @@ export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$CARGO_TARGET_DIR/zig-cache
 export RUSTFLAGS="${RUSTFLAGS:-} -C linker-flavor=gcc"
 args=()
 exe=horizon-xr-probe-arm64
-if [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
+if [[ ${XR_HORIZON_TERRAIN_PROBE:-0} == 1 ]]; then
+  args+=(--features horizon-terrain-probe)
+  exe=horizon-xr-terrain-arm64
+elif [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-render-probe)
   exe=horizon-xr-render-probe-arm64
 fi

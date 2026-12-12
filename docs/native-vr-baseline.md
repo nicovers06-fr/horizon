@@ -54,3 +54,18 @@ Next after the interop check: accept offscreen per-eye state in Horizon's
 actual scene renderer, keep common world preparation and eye-specific
 projection/culling apart, then connect a small asset-free terrain fixture.
 Only after that, connect the playable local world.
+
+## XR-02b checkpoint: first visible terrain
+
+Nicolas confirmed XR-02a on his Quest 3, including stereo, both hand markers,
+and return from the system menu. XR-02b replaces the identical-looking cube
+with a visible original voxel island and leaves the hand markers active. It
+runs the game's `vs_terrain_opaque` / `fs_opaque` stages with the desktop
+24-byte terrain vertex ABI, a small exterior-face fixture, shared textures
+and geometry, and independent reversed-depth textures for the two eyes.
+It still does not start the full client, world simulation or desktop window.
+
+The Vulkan software test exercises both eyes, checks visible terrain and
+stereo parallax, and runs the image transfer under Khronos validation.
+Physical acceptance of XR-02b is separate. Next: connect the real chunk
+mesher and a local world/game loop, then test locomotion and basic interaction.

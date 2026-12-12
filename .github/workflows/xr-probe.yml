@@ -6,6 +6,7 @@ on:
     paths:
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
+      - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - third_party/wgpu-hal/**
@@ -15,6 +16,7 @@ on:
     paths:
       - packaging/xr-probe/**
       - crates/horizon-client-render/src/gfx/world_primitives.wgsl
+      - crates/horizon-client-render/src/terrain.wgsl
       - crates/horizon-client-render/src/hdr_light.wgsl
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - third_party/wgpu-hal/**
@@ -40,6 +42,8 @@ jobs:
           cargo +1.95.0 test --locked
           cargo +1.95.0 clippy --locked --all-targets --features horizon-render-probe -- -D warnings
           cargo +1.95.0 test --locked --features horizon-render-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-terrain-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-terrain-probe
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |
@@ -52,6 +56,7 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-xr"
           mkdir -m 700 "$XDG_RUNTIME_DIR"
           cargo +1.95.0 test --locked --features horizon-render-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-terrain-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           if grep -Eq 'Validation Error|VUID-' "$RUNNER_TEMP/xr-vulkan.log"; then exit 1; fi
   packages:
     runs-on: ubuntu-24.04
@@ -90,16 +95,16 @@ jobs:
             out/horizon-xr-probe-arm64
           if-no-files-found: error
 
-      - name: Build standalone XR-02 render diagnostics
+      - name: Build XR terrain diagnostics
         env:
-          XR_HORIZON_RENDER_PROBE: '1'
+          XR_HORIZON_TERRAIN_PROBE: '1'
         run: |
           packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
           packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
       - uses: actions/upload-artifact@v4
         with:
-          name: horizon-native-xr-render-probe
+          name: horizon-native-xr-terrain-probe
           path: |
-            out/horizon-xr-render-probe-debug.apk
-            out/horizon-xr-render-probe-arm64
+            out/horizon-xr-terrain-debug.apk
+            out/horizon-xr-terrain-arm64
           if-no-files-found: error
