@@ -839,3 +839,14 @@ worker returns the game-controlled local `Pipe` and the existing stop/save
 handle without starting or connecting a desktop window itself. The XR host
 still needs its own resource startup and session wiring; this refactor does
 not add an embedded server to the APK.
+
+For the future embedded host, the actual engine now exposes a read-only
+`horizon_client::solo_paths::SoloPaths::existing` preflight. Pass the
+absolute path to the host's private data directory, a single save folder
+already staged under its `saves` directory, and the absolute path to the
+user's prepared game resources. It rejects mismatched game versions and
+overlapping writable/resource directories before initialization. It does
+not open the world, validate every resource, or replace the session lock.
+The game registration phase and native data hooks remain the same for the
+desktop entry. Resource overlays can take a caller-supplied cache and jar
+directory instead of relying on the process directory.
