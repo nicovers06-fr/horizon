@@ -811,3 +811,23 @@ the live harness fails preflight rather than passing or silently skipping.
 CI checks its offline lock/hash helpers but cannot run the live oracle
 without private game data. For preparation, see
 [Horizon native client](../../docs/native-client.md#run-from-a-checkout).
+
+### ARM64 check of the existing gameplay crate
+
+Run these from the repository root, not from the standalone XR Cargo
+workspace. Install the two Rust targets for the workspace's toolchain
+(Rust 1.97.0 for the current root lockfile). Use the Android NDK ARM64
+compiler for the first check and an ARM64 GNU compiler/sysroot (Zig with
+the 2.31 glibc baseline is supported by the XR build) for the second.
+
+```sh
+cargo +1.97.0 check --locked --no-default-features -p horizon-gameplay --target aarch64-linux-android
+cargo +1.97.0 check --locked --no-default-features -p horizon-gameplay --target aarch64-unknown-linux-gnu
+```
+
+The check uses the real gameplay crate with no launcher. It does **not**
+start or package an integrated server. That crate still pulls
+`horizon-client-lib` and some renderer/windowing dependencies. On Android,
+the reusable client library must select the same Winit native activity
+backend as the desktop game's Android build configuration, even when
+`horizon-client` is absent from the dependency graph.
