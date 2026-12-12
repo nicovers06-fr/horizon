@@ -112,3 +112,14 @@ Storage errors now keep the arena running in temporary mode rather than
 returning from the NativeActivity. A visible orange cube indicates that
 saves are disabled; no unreadable region is replaced. Package identity
 and the private save location do not change.
+
+## Quest private save lock (0.4.2)
+
+0.4.1 opens successfully on the user's Quest 3, but shows the temporary
+arena marker. The Rust 1.95 Android implementation unconditionally returns
+`Unsupported` from `File::try_lock`; Android is excluded from that
+implementation's native flock target list. Thus even a new save with a
+valid file path could not start its writer. Use rustix's native flock on
+Android and Linux instead, keeping a nonblocking exclusive lock and not
+changing any save locations or region bytes. Diagnostics distinguish
+missing directory, writer initialization and region reading.

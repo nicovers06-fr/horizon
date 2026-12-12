@@ -187,3 +187,17 @@ A storage error no longer exits the app. An orange wireframe cube floating
 near the start means **temporary arena, saves disabled**. The app does not
 replace unreadable save files. If the cube appears, or the app still closes
 at launch, report the symptom before removing the app or clearing its data.
+
+### Quest save lock (0.4.2)
+
+The headset confirmed that 0.4.1 started but entered temporary mode.
+Rust 1.95's standard file locking API returns `Unsupported` on Android.
+This build uses rustix's native nonblocking exclusive `flock` on both
+platforms. The same lock file, arena format and private directory are kept.
+
+Test by placing or removing a block, fully closing **Horizon XR World**,
+and reopening it. No orange cubes should appear. If the temporary mode
+still appears, report how many orange wireframe cubes you see: one means
+the private path is missing; two indicate the save writer could not start;
+three indicate existing region data could not be read. All three are
+non-writing modes and leave existing files intact.

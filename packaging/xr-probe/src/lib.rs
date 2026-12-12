@@ -106,19 +106,19 @@ pub fn run(
     let (mut pass, mut arena, mut player) =
         (pass, world::Arena::default(), world::Player::default());
     #[cfg(feature = "horizon-chunk-probe")]
-    let save_available = match save {
+    let storage_fault = match save {
         Some(dir) => match arena.load(dir) {
-            Ok(()) => true,
-            Err(error) => {
+            Ok(()) => 0,
+            Err((code, error)) => {
                 info(format_args!(
                     "XR storage unavailable; temporary arena; no files replaced: {error:#}"
                 ));
-                false
+                code
             }
         },
         None => {
             info(format_args!("XR storage path unavailable; temporary arena"));
-            false
+            1
         }
     };
     #[cfg(feature = "horizon-world-probe")]
@@ -336,10 +336,13 @@ pub fn run(
                     });
                 }
                 #[cfg(feature = "horizon-chunk-probe")]
-                if !save_available {
+                for marker in 0..storage_fault {
                     cubes.push(Cube {
-                        model: Mat4::from_translation(Vec3::new(0., 0.18, -1.6))
-                            * Mat4::from_scale(Vec3::splat(0.27)),
+                        model: Mat4::from_translation(Vec3::new(
+                            f32::from(marker) * 0.34 - 0.28,
+                            0.18,
+                            -1.6,
+                        )) * Mat4::from_scale(Vec3::splat(0.27)),
                         color: [1., 0.46, 0.03, 1.],
                     });
                 }

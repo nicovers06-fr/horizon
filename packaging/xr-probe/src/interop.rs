@@ -208,7 +208,7 @@ impl<'a> Pass<'a> {
             })
         };
         let globals = buffer(80, wgpu::BufferUsages::UNIFORM);
-        let lines = buffer(4 * 12 * 32, wgpu::BufferUsages::VERTEX);
+        let lines = buffer(6 * 12 * 32, wgpu::BufferUsages::VERTEX);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(LABEL),
             layout: &pipeline.get_bind_group_layout(0),
@@ -301,7 +301,7 @@ impl<'a> Pass<'a> {
         cubes: &[Cube],
         #[cfg(feature = "horizon-terrain-probe")] terrain_view: Option<(Vec3, Vec3)>,
     ) -> Result<()> {
-        ensure!(cubes.len() <= 4, "too many diagnostic cubes");
+        ensure!(cubes.len() <= 6, "too many diagnostic cubes");
         let queue = &self.gpu.queue;
         let device = &self.gpu.device;
         // The raw probe projection flips Y for a positive Vulkan viewport.
@@ -343,7 +343,7 @@ impl<'a> Pass<'a> {
             dest.copy_from_slice(&v.to_le_bytes());
         }
         queue.write_buffer(&self.globals, 0, &data);
-        let mut data = [0; 4 * 12 * 32];
+        let mut data = [0; 6 * 12 * 32];
         let line_count = write_lines(cubes, &mut data);
         if line_count != 0 {
             queue.write_buffer(&self.lines, 0, &data[..line_count as usize * 32]);

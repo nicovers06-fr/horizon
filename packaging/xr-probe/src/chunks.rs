@@ -246,9 +246,16 @@ impl Writer {
             .truncate(false)
             .write(true)
             .open(dir.join("world.lock"))?;
-        exclusive
-            .try_lock()
-            .context("the XR arena is already open")?;
+        // Rust 1.95's File::try_lock returns Unsupported on Android.
+        // rustix issues the native Unix flock on both the Quest and Linux.
+        use rustix::fs::{FlockOperation, flock};
+        flock(&exclusive, FlockOperation::NonBlockingLockExclusive).map_err(|errno| {
+            if errno == rustix::io::Errno::WOULDBLOCK {
+                anyhow::anyhow!("the XR arena is already open")
+            } else {
+                anyhow::Error::from(std::io::Error::from(errno)).context("lock the private XR save")
+            }
+        })?;
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let iterator = queue.clone();
         let task = thread::Builder::new()

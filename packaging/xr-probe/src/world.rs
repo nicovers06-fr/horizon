@@ -43,10 +43,10 @@ impl Default for Arena {
 
 impl Arena {
     #[cfg(feature = "horizon-chunk-probe")]
-    pub(crate) fn load(&mut self, path: std::path::PathBuf) -> anyhow::Result<()> {
+    pub(crate) fn load(&mut self, path: std::path::PathBuf) -> Result<(), (u8, anyhow::Error)> {
         // Acquire the writer's exclusive lock before reading any existing chunks.
-        let writer = crate::chunks::Writer::start(path.clone())?;
-        self.grid.load(&path)?;
+        let writer = crate::chunks::Writer::start(path.clone()).map_err(|error| (2, error))?;
+        self.grid.load(&path).map_err(|error| (3, error))?;
         self.writer = Some(writer);
         Ok(())
     }
@@ -380,7 +380,7 @@ mod tests {
         let mut reloaded = Arena::default();
         reloaded.load(dir.clone()).unwrap();
         assert_eq!(reloaded.mesh(), saved_mesh);
-        assert!(Arena::default().load(dir.clone()).is_err());
+        assert_eq!(Arena::default().load(dir.clone()).unwrap_err().0, 2);
         drop(reloaded);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -401,7 +401,7 @@ mod tests {
         let bad = b"incomplete region";
         std::fs::write(&region, bad).unwrap();
         let mut arena = Arena::default();
-        assert!(arena.load(dir.clone()).is_err());
+        assert_eq!(arena.load(dir.clone()).unwrap_err().0, 3);
         let target = arena.hit(Vec3::new(1.5, 0., 0.), Vec3::NEG_Y).unwrap();
         assert!(arena.edit(target, true, Vec3::ZERO));
         assert_eq!(std::fs::read(&region).unwrap(), bad);

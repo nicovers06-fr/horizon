@@ -666,6 +666,7 @@ dependencies = [
  "naga",
  "openxr",
  "pollster",
+ "rustix",
  "wgpu",
 ]
 
