@@ -13,6 +13,9 @@ on:
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - crates/horizon-core/**
       - crates/horizon-world/**
+      - crates/horizon-protocol/**
+      - crates/horizon-mod-runtime/**
+      - crates/horizon-client/src/game/network/remote/**
       - crates/horizon-assets/**
       - crates/horizon-threads/**
       - third_party/wgpu-hal/**
@@ -29,6 +32,9 @@ on:
       - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
       - crates/horizon-core/**
       - crates/horizon-world/**
+      - crates/horizon-protocol/**
+      - crates/horizon-mod-runtime/**
+      - crates/horizon-client/src/game/network/remote/**
       - crates/horizon-assets/**
       - crates/horizon-threads/**
       - third_party/wgpu-hal/**
@@ -84,6 +90,11 @@ jobs:
         run: |
           cargo +1.95.0 build --locked --features horizon-mesh-probe
           ./test-anvil-copy.sh target/debug/horizon-xr-probe
+      - name: Exercise local Play input over the desktop transport
+        working-directory: packaging/xr-probe
+        run: |
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-solo-wire -- -D warnings
+          cargo +1.95.0 run --locked --features horizon-solo-wire -- --check-solo-wire
       - name: Validate stereo rendering and image transfer with Lavapipe
         working-directory: packaging/xr-probe
         run: |

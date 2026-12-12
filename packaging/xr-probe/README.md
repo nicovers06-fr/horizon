@@ -771,3 +771,25 @@ stored block-state sections, not a full Java save. The writer preserves other
 NBT, but this storage probe does not run ticks, derived simulation updates,
 lighting or heightmap maintenance. Do not copy its regions back into a
 production save.
+
+### Shared desktop solo input bridge (developer check)
+
+Desktop solo joins the real IntegratedServer through a local
+`horizon_protocol::connection::Pipe`. The bridge below starts at the **Play**
+boundary, after login and configuration would have finished. It sends a
+right-click or a START_DESTROY_BLOCK request using the same Build/Break
+packet constructors as the desktop client, with the XR ray's **clicked** cell,
+face and exact within-block cursor, not the predicted placement cell.
+
+```sh
+cargo run --locked --features horizon-solo-wire -- --check-solo-wire
+```
+
+The check uses the real local packet codec in both directions of the pipe
+pair (writer and receiving reader). The receiving end only checks the decoded
+request; it is not a simulated or integrated world server, and never replies
+with a made-up acknowledgement. No Minecraft installation is needed for
+this wire check. The feature is not included in the playable APK. This does
+not change controls, run the game loop, or make the Windows client portable.
+The next seam is to have the renderer consume native server chunk and block
+updates after a real solo login, with the server owning saves and simulation.

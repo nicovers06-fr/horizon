@@ -841,17 +841,7 @@ const MOUNT_MENU: &str = "horizon:mount";
 /// ServerboundPlayerInputPacket's shift bit.
 const SHIFT_INPUT: u8 = 1 << 5;
 
-fn face_direction(face: [i32; 3]) -> u8 {
-    match face {
-        [0, -1, 0] => 0,
-        [0, 1, 0] => 1,
-        [0, 0, -1] => 2,
-        [0, 0, 1] => 3,
-        [-1, 0, 0] => 4,
-        [1, 0, 0] => 5,
-        _ => 1,
-    }
-}
+use play::block_input::face_direction;
 
 /// A protocol number format as the scoreboard's.
 fn number_format(f: &play::NumberFormat) -> horizon_client::scoreboard::NumberFormat {

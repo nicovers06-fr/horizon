@@ -22,6 +22,7 @@ use crate::{
 use horizon_core::nbt::Tag;
 
 mod advancements;
+pub mod block_input;
 mod commands;
 mod hud;
 mod maps;

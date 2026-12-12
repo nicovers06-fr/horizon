@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
 
-const BLOCK: f32 = 0.62;
+pub(crate) const BLOCK: f32 = 0.62;
 pub(crate) const ORIGIN: Vec3 = Vec3::new(0., -1.35, 0.);
 const RADIUS: f32 = 0.19;
 const SPEED: f32 = 1.35;
@@ -471,6 +471,10 @@ impl Arena {
 
     /// Grid ray cast with exact boundary stepping and a 5 m physical reach.
     pub(crate) fn hit(&self, origin: Vec3, ray: Vec3) -> Option<Hit> {
+        self.trace_hit(origin, ray).map(|(hit, _)| hit)
+    }
+
+    pub(crate) fn trace_hit(&self, origin: Vec3, ray: Vec3) -> Option<(Hit, Vec3)> {
         let ray = ray.try_normalize()?;
         // The editable arena also contains partial blocks.
         let shaped = cfg!(feature = "horizon-mesh-probe");
@@ -490,6 +494,7 @@ impl Arena {
             side[i] = (boundary - grid[i]) * scale / ray[i];
         }
         let mut prior = None;
+        let mut distance = 0.0;
         #[cfg(feature = "horizon-mesh-probe")]
         let mut entered_face = None;
         for _ in 0..64 {
@@ -497,17 +502,20 @@ impl Arena {
             #[cfg(feature = "horizon-mesh-probe")]
             if self.preview_solid(point) {
                 let cell = point.map(|x| x.div_euclid(2));
-                return Some(Hit {
-                    cell,
-                    prior: entered_face.map(|(axis, inward): (usize, i32)| {
-                        let mut adjacent = cell;
-                        adjacent[axis] -= inward;
-                        adjacent
-                    }),
-                });
+                return Some((
+                    Hit {
+                        cell,
+                        prior: entered_face.map(|(axis, inward): (usize, i32)| {
+                            let mut adjacent = cell;
+                            adjacent[axis] -= inward;
+                            adjacent
+                        }),
+                    },
+                    origin + ray * distance,
+                ));
             }
             if !shaped && self.voxel(point).is_some() {
-                return Some(Hit { cell: point, prior });
+                return Some((Hit { cell: point, prior }, origin + ray * distance));
             }
             let axis = if side.x <= side.y && side.x <= side.z {
                 0
@@ -524,6 +532,7 @@ impl Arena {
             {
                 entered_face = Some((axis, step[axis]));
             }
+            distance = side[axis];
             cell[axis] += step[axis];
             side[axis] += delta[axis];
         }
@@ -753,7 +762,7 @@ impl PlacementFace {
         self.axis
     }
 
-    fn direction(self) -> [f32; 3] {
+    pub(crate) fn direction(self) -> [f32; 3] {
         let mut value = [0.; 3];
         value[self.axis] = self.sign as f32;
         value

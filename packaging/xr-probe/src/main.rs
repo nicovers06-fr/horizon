@@ -5,6 +5,16 @@ fn main() -> anyhow::Result<()> {
         atomic::{AtomicBool, Ordering},
     };
 
+    #[cfg(feature = "horizon-solo-wire")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--check-solo-wire")
+    {
+        horizon_xr_probe::check_solo_wire()?;
+        println!("Horizon XR local Play input OK");
+        return Ok(());
+    }
+
     #[cfg(feature = "horizon-mesh-probe")]
     let preview = std::env::var_os("HORIZON_XR_PREVIEW").map(std::path::PathBuf::from);
     #[cfg(feature = "horizon-mesh-probe")]

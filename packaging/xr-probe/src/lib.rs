@@ -116,6 +116,15 @@ pub fn read_anvil_copy(dest: &std::path::Path, local: [i32; 3]) -> Result<Option
     anvil_copy::CopyWorld::open(dest)?.block(local)
 }
 
+#[cfg(feature = "horizon-solo-wire")]
+mod solo_wire;
+
+/// Exercise the native client's local Play transport with a real XR aim.
+#[cfg(feature = "horizon-solo-wire")]
+pub fn check_solo_wire() -> Result<()> {
+    solo_wire::check()
+}
+
 /// Distinguish an ordinary preview from a private playable copy at launch.
 #[cfg(feature = "horizon-mesh-probe")]
 pub enum LaunchPreview {
