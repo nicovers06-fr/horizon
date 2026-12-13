@@ -271,8 +271,7 @@ mod tests {
             Err(fs::TryLockError::WouldBlock)
         ));
         drop(first);
-        crate::try_preparation_lock(&second)
-            .expect("the completed preparation kept its lock");
+        crate::try_preparation_lock(&second).expect("the completed preparation kept its lock");
         crate::release_preparation_lock(&second).unwrap();
         drop(retained);
         drop(second);
