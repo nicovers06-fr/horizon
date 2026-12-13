@@ -321,6 +321,14 @@ impl Arena {
         }
     }
 
+    pub(crate) fn draw_mesh(&self) -> anyhow::Result<Vec<u8>> {
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &self.live {
+            return live.mesh();
+        }
+        Ok(self.mesh())
+    }
+
     pub(crate) fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
         #[cfg(feature = "horizon-live-solo")]
         if let Some(live) = &self.live {

@@ -6,15 +6,17 @@ mod coords;
 use anyhow::{Context, Result};
 use coords::{absolute_block, hit_point, local_index};
 use glam::Vec3;
-use horizon_game::{SoloHit, SoloPaths, SoloPlay, SoloPose, prepare_embedded_solo};
-use horizon_world::registry::BlockRegistry;
+use horizon_game::{RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose, prepare_embedded_solo};
+use horizon_world::registry::{BlockRegistry, BlockStateId};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) struct LiveScene {
     play: SoloPlay,
     registry: &'static BlockRegistry,
     base: Option<[i32; 3]>,
-    tiles: Vec<Option<u16>>,
+    tiles: Vec<Option<BlockStateId>>,
+    render: Arc<RenderAssets>,
     spawn: Option<Vec3>,
     last_move: Option<Instant>,
     launched: Instant,
@@ -29,10 +31,12 @@ impl LiveScene {
     pub(crate) fn new(paths: SoloPaths) -> Result<Self> {
         let engine = prepare_embedded_solo(paths).map_err(engine_error)?;
         let registry = engine.block_registry();
+        let render = Arc::new(engine.load_block_render_assets().map_err(engine_error)?);
         let play = engine.open_play("HorizonXR").map_err(engine_error)?;
         Ok(Self {
             play,
             registry,
+            render,
             base: None,
             tiles: vec![None; X.clone().count() * Y.clone().count() * Z.clone().count()],
             spawn: None,
@@ -73,7 +77,7 @@ impl LiveScene {
                     let p = [x, y, z];
                     let material = view
                         .block(absolute_block(base, p))
-                        .map(|wire| crate::preview_registry::server_material(self.registry, wire))
+                        .map(|wire| canonical_state(self.registry, wire))
                         .transpose()?
                         .flatten();
                     let cell = &mut self.tiles[local_index(p).expect("bounded solo window")];
@@ -87,8 +91,29 @@ impl LiveScene {
         Ok(dirty)
     }
 
-    pub(crate) fn voxel(&self, cell: [i32; 3]) -> Option<u16> {
+    pub(crate) fn render_assets(&self) -> &Arc<RenderAssets> {
+        &self.render
+    }
+
+    fn state(&self, cell: [i32; 3]) -> Option<BlockStateId> {
         self.tiles.get(local_index(cell)?).copied().flatten()
+    }
+
+    pub(crate) fn voxel(&self, cell: [i32; 3]) -> Option<u16> {
+        let state = self.state(cell)?;
+        // Compatibility with the bounded locomotion/selection probe only. No
+        // preview material ID is sent to the real world's render path.
+        crate::preview_registry::server_material(self.registry, state.0 as i32)
+            .ok()
+            .flatten()
+            .or(Some(0))
+    }
+
+    pub(crate) fn mesh(&self) -> Result<Vec<u8>> {
+        let Some(base) = self.base else {
+            return Ok(Vec::new());
+        };
+        crate::canonical_mesh::mesh(&self.render, base, |p| self.state(p))
     }
 
     pub(crate) fn take_spawn(&mut self) -> Option<Vec3> {
@@ -148,4 +173,14 @@ impl LiveScene {
         .map_err(engine_error)?;
         Ok(())
     }
+}
+
+fn canonical_state(registry: &BlockRegistry, wire: i32) -> Result<Option<BlockStateId>> {
+    let id = BlockStateId(u32::try_from(wire)?);
+    let state = registry.state(id).context("unknown solo block state")?;
+    let air = matches!(
+        state.name.as_str(),
+        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+    );
+    Ok((!air).then_some(id))
 }

@@ -46,3 +46,18 @@ reopens the block. Use your own prepared resources and a disposable creative
 save; do not copy credentials or Mojang files into the repository. This path does not
 execute Wasm or native mods, and the Android/VR APK does not enable it: the
 preview renderer still needs to consume Horizon's baked models and atlas.
+
+### First native solo terrain pass
+
+The touch and OpenXR frontends use the same bounded scene. Each loaded cell
+retains its real server block-state ID. The scene uses the desktop model
+catalog (including state variants and baked UVs) and uploads the corresponding
+sprite pixels in Vulkan texture-array banks. A packet update changes the
+scene from authoritative data, not from an optimistic local edit. The
+original demo keeps its own mesh and atlas.
+
+This pass renders opaque and alpha-cutout faces. It is not the complete
+desktop renderer: the window is still bounded, lighting is neutral,
+translucent sorting, fluids, biome tint and the desktop collision and
+inventory behavior are not wired into this frontend. A device with
+insufficient atlas capacity fails explicitly rather than remapping textures.

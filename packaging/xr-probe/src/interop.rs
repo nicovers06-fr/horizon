@@ -181,8 +181,9 @@ impl<'a> Pass<'a> {
     }
 
     #[cfg(feature = "horizon-world-probe")]
-    pub(crate) fn set_world_mesh(&mut self, mesh: &[u8]) {
-        self.terrain.replace_mesh(&self.gpu.device, mesh);
+    pub(crate) fn set_world(&mut self, scene: &crate::world::Arena) -> Result<()> {
+        self.terrain
+            .replace_world(&self.gpu.device, &self.gpu.queue, self.format, scene)
     }
 
     pub(crate) fn target(&self, format_vk: vk::Format, extent: vk::Extent2D) -> Result<Target<'a>> {
@@ -747,7 +748,7 @@ mod gpu_test {
         #[cfg(feature = "horizon-world-probe")]
         let pass = {
             let mut pass = pass;
-            pass.set_world_mesh(&arena.mesh());
+            pass.set_world(&arena).unwrap();
             pass
         };
         let gpu = pass.gpu;

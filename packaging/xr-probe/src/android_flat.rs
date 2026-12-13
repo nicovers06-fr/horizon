@@ -413,7 +413,8 @@ pub(crate) fn run(
             }
         });
         if dirty {
-            r.terrain.replace_mesh(&r.device, &scene.mesh());
+            r.terrain
+                .replace_world(&r.device, &r.queue, r.config.format, &scene)?;
         }
         let modal = if paused { Some(pause_summary) } else { None };
         match r.draw(
@@ -493,7 +494,7 @@ impl Renderer {
             }))?;
         surface.configure(&device, &config);
         let mut terrain = Terrain::new(&device, &queue, config.format);
-        terrain.replace_mesh(&device, &scene.mesh());
+        terrain.replace_world(&device, &queue, config.format, scene)?;
         let depth = depth(&device, width, height);
         let hud = Hud::new(&device, config.format);
         let lines = WorldLines::new(&device, config.format);

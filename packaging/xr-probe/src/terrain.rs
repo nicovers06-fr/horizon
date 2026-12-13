@@ -22,6 +22,9 @@ pub(crate) struct Terrain {
     origin: wgpu::Buffer,
     globals: wgpu::Buffer,
     count: u32,
+    sprite_width: u32,
+    #[cfg(feature = "horizon-live-solo")]
+    catalog: Option<std::sync::Arc<horizon_game::RenderAssets>>,
 }
 
 impl Terrain {
@@ -30,11 +33,36 @@ impl Terrain {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Self {
+        Self::with_sprites(
+            device,
+            queue,
+            format,
+            WIDTH,
+            LAYERS,
+            &sprites(),
+            LAYERS,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_sprites(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        width: u32,
+        layer_count: u32,
+        pixels: &[u8],
+        split: u32,
+        cutout: bool,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(LABEL),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let constants = [
+            ("SPRITE_ARRAYS", f64::from(layer_count.div_ceil(split))),
+            ("SPRITE_SPLIT", f64::from(split)),
             ("HDR_LIGHTING", 0.),
             ("HDR_WRITE_LIGHT", 1.),
             ("FRAME_LINEAR", if format.is_srgb() { 1. } else { 0. }),
@@ -68,7 +96,7 @@ impl Terrain {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_opaque"),
+                entry_point: Some(if cutout { "fs_solid" } else { "fs_opaque" }),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
@@ -123,15 +151,25 @@ impl Terrain {
                 size,
             );
             queue.submit([encoder.finish()]);
-            texture.create_view(&Default::default())
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                // A last bank with a single sprite is still sampled as an array.
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
         };
-        let sprites = rgba(
-            "Original XR terrain tiles",
-            WIDTH,
-            WIDTH,
-            LAYERS,
-            &sprites(),
-        );
+        let bytes_per_layer = width as usize * width as usize * 4;
+        let banks: Vec<_> = pixels
+            .chunks(bytes_per_layer * split as usize)
+            .map(|bank| {
+                rgba(
+                    LABEL,
+                    width,
+                    width,
+                    (bank.len() / bytes_per_layer) as u32,
+                    bank,
+                )
+            })
+            .collect();
         // A single white texel covers the whole neutral lightmap (clamped
         // sampling). This view also serves the unused SDR threshold binding.
         let white = device
@@ -188,7 +226,7 @@ impl Terrain {
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(&sprites),
+                resource: wgpu::BindingResource::TextureView(&banks[0]),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
@@ -206,7 +244,9 @@ impl Terrain {
         for binding in 5..=11 {
             entries.push(wgpu::BindGroupEntry {
                 binding,
-                resource: wgpu::BindingResource::TextureView(&sprites),
+                resource: wgpu::BindingResource::TextureView(
+                    banks.get(binding as usize - 4).unwrap_or(&banks[0]),
+                ),
             });
         }
         entries.push(wgpu::BindGroupEntry {
@@ -232,6 +272,9 @@ impl Terrain {
             origin,
             globals,
             count,
+            sprite_width: width,
+            #[cfg(feature = "horizon-live-solo")]
+            catalog: None,
         }
     }
 
@@ -245,12 +288,63 @@ impl Terrain {
         });
     }
 
+    #[cfg(feature = "horizon-world-probe")]
+    pub(crate) fn replace_world(
+        &mut self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _format: wgpu::TextureFormat,
+        scene: &crate::world::Arena,
+    ) -> anyhow::Result<()> {
+        #[cfg(feature = "horizon-live-solo")]
+        {
+            if let Some(live) = &scene.live {
+                let catalog = live.render_assets();
+                if self
+                    .catalog
+                    .as_ref()
+                    .is_none_or(|old| !std::sync::Arc::ptr_eq(old, catalog))
+                {
+                    let limits = device.limits();
+                    let split = atlas_split(
+                        catalog.sprite_size,
+                        catalog.texture_layers,
+                        catalog.pixels.len(),
+                        limits.max_texture_dimension_2d,
+                        limits.max_texture_array_layers,
+                    )?;
+                    let pixels = catalog.pixels.get();
+                    *self = Self::with_sprites(
+                        device,
+                        _queue,
+                        _format,
+                        catalog.sprite_size,
+                        catalog.texture_layers,
+                        &pixels,
+                        split,
+                        true,
+                    );
+                    self.catalog = Some(catalog.clone());
+                }
+            } else if self.catalog.is_some() {
+                *self = Self::new(device, _queue, _format);
+            }
+        }
+        let bytes = scene.draw_mesh()?;
+        self.replace_mesh(device, &bytes);
+        Ok(())
+    }
+
     pub(crate) fn stage(&self, queue: &wgpu::Queue, vp: Mat4, eye: Vec3, anchor: Vec3) {
         let mut globals = [0; SIZE];
         set(&mut globals, VIEW_PROJ, vp.to_cols_array());
         set(&mut globals, FOG_COLOR, SKY);
         set(&mut globals, FOG, [15., 30., 15., 30.]);
-        set(&mut globals, FILTERING, [0., WIDTH as f32, 0., 4.]);
+        set(
+            &mut globals,
+            FILTERING,
+            [0., self.sprite_width as f32, 0., 4.],
+        );
         set(&mut globals, VIEW_ORIGIN, eye.extend(0.).to_array());
         queue.write_buffer(&self.globals, 0, &globals);
         let mut origin = [0; 16];
@@ -259,12 +353,42 @@ impl Terrain {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        // A live world has no mesh until its first authoritative column arrives.
+        if self.count == 0 {
+            return;
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_vertex_buffer(0, self.mesh.slice(..));
         pass.set_vertex_buffer(1, self.origin.slice(..));
         pass.draw(0..self.count, 0..1);
     }
+}
+
+#[cfg(any(test, feature = "horizon-live-solo"))]
+fn atlas_split(
+    width: u32,
+    layers: u32,
+    bytes: usize,
+    max_width: u32,
+    max_layers: u32,
+) -> anyhow::Result<u32> {
+    anyhow::ensure!(
+        width > 0 && width <= max_width && layers > 0 && layers <= 32768,
+        "Horizon atlas dimensions are not supported by this device"
+    );
+    let expected = u64::from(width)
+        .checked_mul(u64::from(width))
+        .and_then(|v| v.checked_mul(u64::from(layers) * 4));
+    anyhow::ensure!(
+        expected == Some(bytes as u64),
+        "incomplete Horizon sprite atlas"
+    );
+    anyhow::ensure!(
+        max_layers > 0 && layers.div_ceil(max_layers) <= 8,
+        "Horizon atlas does not fit the GPU's eight sprite arrays"
+    );
+    Ok(max_layers.min(layers))
 }
 
 fn set<const N: usize>(data: &mut [u8], offset: usize, values: [f32; N]) {
@@ -493,5 +617,133 @@ mod tests {
             );
         }
         assert_eq!(sprites().len(), (WIDTH * WIDTH * LAYERS * 4) as usize);
+    }
+}
+
+#[cfg(test)]
+mod live_atlas_tests {
+    use super::atlas_split;
+
+    #[test]
+    fn canonical_indices_cross_the_device_array_limit_without_wrapping() {
+        let layers = 1302;
+        let width = 64;
+        let bytes = (width * width * layers * 4) as usize;
+        let split = atlas_split(width, layers, bytes, 4096, 256).unwrap();
+        assert_eq!(split, 256);
+        assert_eq!(layers.div_ceil(split), 6);
+        assert_eq!(((layers - 1) / split, (layers - 1) % split), (5, 21));
+        assert!(atlas_split(width, layers, bytes, 4096, 128).is_err());
+        assert!(atlas_split(width, layers, bytes - 1, 4096, 256).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux", feature = "horizon-mesh-probe"))]
+mod sampled_sprite_banks {
+    use super::*;
+    use horizon_assets::terrain_vertex::{OPAQUE_LAYER, TerrainVertex};
+
+    #[test]
+    #[ignore = "requires a Vulkan device, e.g. lavapipe"]
+    fn terrain_shader_samples_a_sprite_after_the_first_array() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("Vulkan adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut pixels = vec![0u8; 257 * 4];
+        // Red in bank 0, bright green in the first layer of bank 1.
+        for rgba in pixels.chunks_exact_mut(4) {
+            rgba.copy_from_slice(&[255, 0, 0, 255]);
+        }
+        pixels[256 * 4..].copy_from_slice(&[0, 255, 0, 255]);
+        let mut terrain =
+            Terrain::with_sprites(&device, &queue, format, 1, 257, &pixels, 256, true);
+        let vertices = [[-0.8, -0.8, 0.3], [0.8, -0.8, 0.3], [0.0, 0.8, 0.3]]
+            .map(|pos| TerrainVertex::new(pos, [0.5; 2], 256 | OPAQUE_LAYER, u32::MAX, 240));
+        terrain.replace_mesh(&device, bytemuck::cast_slice(&vertices));
+        terrain.stage(&queue, Mat4::IDENTITY, Vec3::ZERO, Vec3::ZERO);
+        let size = wgpu::Extent3d {
+            width: 64,
+            height: 32,
+            depth_or_array_layers: 1,
+        };
+        let texture = |format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                view_formats: &[],
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            })
+        };
+        let color = texture(format);
+        let view = color.create_view(&Default::default());
+        let depth = texture(DEPTH).create_view(&Default::default());
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 64 * 32 * 4,
+            mapped_at_creation: false,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            terrain.draw(&mut pass);
+        }
+        enc.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &output,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: Some(32),
+                },
+            },
+            size,
+        );
+        queue.submit([enc.finish()]);
+        let slice = output.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let bytes = slice.get_mapped_range().unwrap();
+        let center = &bytes[(16 * 64 + 32) * 4..][..4];
+        assert!(
+            center[1] > 200 && center[0] < 20 && center[2] < 20,
+            "expected the green sprite in the second bank, got {center:?}"
+        );
     }
 }

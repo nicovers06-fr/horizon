@@ -129,6 +129,8 @@ pub fn check_solo_wire() -> Result<()> {
 }
 
 #[cfg(feature = "horizon-live-solo")]
+mod canonical_mesh;
+#[cfg(feature = "horizon-live-solo")]
 mod live_solo;
 #[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
 mod solo_bundle;
@@ -444,7 +446,7 @@ fn run_traced(
         }
     };
     #[cfg(feature = "horizon-world-probe")]
-    pass.set_world_mesh(&arena.mesh());
+    pass.set_world(&arena)?;
     #[cfg(feature = "horizon-render-probe")]
     info(format_args!(
         "XR-02: Horizon world lines on OpenXR Vulkan queue"
@@ -719,7 +721,7 @@ fn run_traced(
                     pending_recenter = None;
                     #[cfg(feature = "horizon-mesh-probe")]
                     if arena.reset_stream() {
-                        pass.set_world_mesh(&arena.mesh());
+                        pass.set_world(&arena)?;
                     }
                 }
                 #[cfg(feature = "horizon-mesh-probe")]
@@ -737,7 +739,7 @@ fn run_traced(
                     if switched {
                         frames.clear();
                         player.pause();
-                        pass.set_world_mesh(&arena.mesh());
+                        pass.set_world(&arena)?;
                         info(format_args!("Switched Horizon XR scene"));
                     }
                     recenter || switched
@@ -749,7 +751,7 @@ fn run_traced(
                         player.align_live(midpoint, forward, spawn);
                     }
                     if dirty {
-                        pass.set_world_mesh(&arena.mesh());
+                        pass.set_world(&arena)?;
                     }
                 }
                 #[cfg(feature = "horizon-live-solo")]
@@ -783,7 +785,7 @@ fn run_traced(
 
                 #[cfg(feature = "horizon-mesh-probe")]
                 if arena.update_stream(world_head) {
-                    pass.set_world_mesh(&arena.mesh());
+                    pass.set_world(&arena)?;
                 }
                 let aim = hands[1]
                     .aim
@@ -891,7 +893,7 @@ fn run_traced(
                         world_head,
                     )?
                 {
-                    pass.set_world_mesh(&arena.mesh());
+                    pass.set_world(&arena)?;
                 }
                 #[cfg(not(feature = "horizon-mesh-probe"))]
                 if can_edit
@@ -899,7 +901,7 @@ fn run_traced(
                     && let Some(h) = hit(&arena)
                     && arena.edit(h, place, world_head)
                 {
-                    pass.set_world_mesh(&arena.mesh());
+                    pass.set_world(&arena)?;
                 }
                 let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
                 #[cfg(feature = "horizon-mesh-probe")]

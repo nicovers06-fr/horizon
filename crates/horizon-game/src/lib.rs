@@ -66,6 +66,7 @@ pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
 
+pub use horizon_client::assets::RenderAssets;
 pub use horizon_client::game::embedded_solo::{SoloEngine, SoloSession};
 pub use horizon_client::game::solo_play::{SoloHit, SoloPlay, SoloPose, SoloReplica};
 pub use horizon_client::solo_paths::SoloPaths;
