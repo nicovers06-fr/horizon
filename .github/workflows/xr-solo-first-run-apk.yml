@@ -7,6 +7,11 @@ on:
       - ".github/workflows/xr-solo-first-run-apk.yml"
       - "tools/android-jdk-smoke/stage-jvm.sh"
       - "packaging/xr-probe/android/**"
+      - "packaging/xr-probe/src/**"
+      - "packaging/xr-probe/build.rs"
+      - "packaging/xr-solo/**"
+      - "crates/horizon-client/src/game/runtime/embedded_solo.rs"
+      - "crates/horizon-client/src/game/runtime/solo_play.rs"
       - "research-lock.json"
   workflow_dispatch:
 

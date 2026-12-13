@@ -5,6 +5,7 @@ on:
     branches: [feat/native-vr-bootstrap]
     paths:
       - CONTROLS.md
+      - .github/workflows/xr-solo-first-run-apk.yml
       - packaging/xr-probe/**
       - tools/native_solo_copy_e2e.py
       - tools/test_native_solo_copy_e2e.py

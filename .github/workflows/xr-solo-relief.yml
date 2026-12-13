@@ -5,6 +5,7 @@ on:
     branches: [feat/native-vr-bootstrap]
     paths:
       - ".github/workflows/xr-solo-relief.yml"
+      - ".github/workflows/xr-solo-first-run-apk.yml"
       - "tools/original-media/**"
       - "packaging/xr-solo/**"
       - "packaging/xr-probe/build.rs"
