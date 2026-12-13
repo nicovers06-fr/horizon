@@ -1,0 +1,70 @@
+name: XR offline first-world regression
+
+on:
+  push:
+    branches: [feat/native-vr-bootstrap]
+    paths:
+      - ".github/workflows/xr-first-solo.yml"
+      - "tools/android-jdk-smoke/check-first-solo.sh"
+      - "tools/android-jdk-smoke/fetch-core.py"
+      - "tools/android-jdk-smoke/make-world-fixture.py"
+      - "crates/horizon-game/examples/first_solo_world.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: xr-first-solo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    if: github.repository == 'nicovers06-fr/horizon' && github.ref == 'refs/heads/feat/native-vr-bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install host tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-user e2fsprogs
+          rustup toolchain install 1.97.0 --profile minimal --component rustfmt
+          qemu-aarch64 --version
+      - name: Verify the ARM64 candidate and desktop boot JDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16662414291/zip" > candidate.zip
+          echo "c52a6268ff744768f476d707d1912cca5530cb987604a492e5bf9ad102aad616  candidate.zip" | sha256sum -c
+          unzip -q candidate.zip -d candidate
+          (cd candidate && sha256sum -c SHA256SUMS)
+          curl -fLSs --proto '=https' --proto-redir '=https' --retry 2 --max-time 240 \
+            'https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz' \
+            -o host-jdk.tgz
+          echo "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0  host-jdk.tgz" | sha256sum -c
+          mkdir boot-jdk
+          tar xf host-jdk.tgz -C boot-jdk --strip-components=1
+          printf 'JAVA_HOME=%s/boot-jdk\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf '%s/boot-jdk/bin\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify portable inputs and build the real examples
+        run: |
+          set -euo pipefail
+          rustfmt +1.97.0 --edition 2024 --check crates/horizon-game/examples/first_solo_world.rs
+          python3 tools/check_public_tree.py
+          cargo +1.97.0 test --locked -p horizon-prepare --lib
+          cargo +1.97.0 build --locked -p horizon-prepare --bin horizon-prepare --example official_input_export
+          cargo +1.97.0 build --locked --no-default-features -p horizon-game --example first_solo_world --example embedded_solo_smoke
+      - name: Compare core export and exercise separate world starts
+        run: bash tools/android-jdk-smoke/check-first-solo.sh "$RUNNER_TEMP/candidate/openjdk25-android-arm64-candidate.tar.gz"
+      # Only job logs are retained. Do not cache or upload Mojang inputs,
+      # prepared game resources, fixture saves, or anything containing them.
