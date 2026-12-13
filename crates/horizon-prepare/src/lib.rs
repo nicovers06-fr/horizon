@@ -172,13 +172,57 @@ fn mkdir(path: &Path) -> Result<(), String> {
 /// The lock file each preparation holds in the folders it writes (`LOCK`).
 pub const LOCK: &str = ".horizon-prepare.lock";
 
+// Rust 1.97's File locking methods do not support Android. Linux uses
+// the same flock implementation here so the native path is exercised by CI.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn preparation_flock(file: &fs::File, operation: libc::c_int) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: the live File owns a valid fd for the duration of the call.
+        if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn try_preparation_lock(file: &fs::File) -> Result<(), fs::TryLockError> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_EX | libc::LOCK_NB).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            fs::TryLockError::WouldBlock
+        } else {
+            fs::TryLockError::Error(error)
+        }
+    });
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.try_lock()
+}
+
+fn wait_preparation_lock(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_EX);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.lock()
+}
+
+fn release_preparation_lock(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_UN);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.unlock()
+}
+
 pub(crate) struct PreparationLock(fs::File);
 
 impl Drop for PreparationLock {
     fn drop(&mut self) {
         // Closing one descriptor does not release a Unix lock while a forked child
         // still holds another reference. End the preparation's lock explicitly.
-        let _ = self.0.unlock();
+        let _ = release_preparation_lock(&self.0);
     }
 }
 
@@ -195,14 +239,14 @@ pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<PreparationLock, String>
         .write(true)
         .open(&path)
         .map_err(error)?;
-    match file.try_lock() {
+    match try_preparation_lock(&file) {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
             log(&format!(
                 "Waiting for another horizon-prepare to finish with {}",
                 dir.display()
             ));
-            file.lock().map_err(error)?;
+            wait_preparation_lock(&file).map_err(error)?;
         }
         Err(fs::TryLockError::Error(e)) => return Err(error(e)),
     }

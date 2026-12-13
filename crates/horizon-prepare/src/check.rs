@@ -267,14 +267,13 @@ mod tests {
             .open(root.join(crate::LOCK))
             .unwrap();
         assert!(matches!(
-            second.try_lock(),
+            crate::try_preparation_lock(&second),
             Err(fs::TryLockError::WouldBlock)
         ));
         drop(first);
-        second
-            .try_lock()
+        crate::try_preparation_lock(&second)
             .expect("the completed preparation kept its lock");
-        second.unlock().unwrap();
+        crate::release_preparation_lock(&second).unwrap();
         drop(retained);
         drop(second);
         fs::remove_dir_all(root).unwrap();
