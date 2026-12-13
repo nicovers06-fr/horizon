@@ -112,7 +112,14 @@ public final class JvmSmokeActivity extends Activity {
                     ? "chargeur Android" : lower.contains("libjvm") ? "bibliothèque Java"
                     : lower.contains("modules") || lower.contains("java.home") ? "image Java"
                     : lower.contains("could not find") ? "classe de test" : "démarrage ou test Java";
-            return "Échec : " + step + " (code " + child.exitValue() + ").";
+            // The child runs only fixed, offline test inputs. Strip private installation
+            // paths but keep the Bionic library and symbol names needed for diagnosis.
+            String detail = output.replace(nativeDir.toString(), "<bibliothèques>")
+                    .replace(scratch.toString(), "<cache>")
+                    .replaceAll("/data/[^\\s\"')]+", "<dossier privé>").trim();
+            if (detail.length() > 900) detail = detail.substring(0, 900) + "…";
+            return "Échec : " + step + " (code " + child.exitValue() + ")."
+                    + (detail.isEmpty() ? "" : "\n\n" + detail);
         } finally {
             if (child != null && child.isAlive()) {
                 child.destroyForcibly();
