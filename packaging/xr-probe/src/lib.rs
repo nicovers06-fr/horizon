@@ -433,7 +433,7 @@ fn run_traced(
         }
     };
     #[cfg(feature = "horizon-mesh-probe")]
-    let mut inventory = inventory::Inventory::with_storage(demo_path.as_deref());
+    let mut inventory = inventory::Inventory::for_scene(arena.is_live(), demo_path.as_deref());
     #[cfg(feature = "horizon-mesh-probe")]
     let (mut inventory_edge, mut pointer_edge, mut cycle_edge) = (
         inventory::Edge::default(),
@@ -1708,11 +1708,29 @@ fn android_main(app: android_activity::AndroidApp) {
     match android_flat::is_headset(&app) {
         Ok(false) => {
             trace("Android: selected phone renderer");
-            if let Err(error) = android_flat::run(&app, lifecycle, save, preview, &mut trace) {
+            #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+            let flat_solo = preview.as_ref().is_some_and(LaunchPreview::is_live);
+            let result = android_flat::run(&app, lifecycle, save, preview, &mut trace);
+            if let Err(error) = &result {
                 log::error!("Horizon Android 3D: {error:#}");
                 if error.to_string().starts_with("SOLO01:") {
                     android_preview::xr_launch_fault(&app, "SOLO01");
+                } else {
+                    trace("Android: phone renderer returned an error");
                 }
+            }
+            #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+            if flat_solo {
+                // run() has already dropped the renderer and joined the local
+                // server. NativeActivity completes teardown before recycling
+                // the one-shot process-wide engine registrations.
+                if let Err(error) = android_first_run::close_flat_solo(&app) {
+                    log::warn!("Could not close the finished flat Solo process: {error:#}");
+                    android_flat::finish(&app);
+                }
+                return;
+            }
+            if result.is_err() {
                 android_flat::finish(&app);
             }
             return;

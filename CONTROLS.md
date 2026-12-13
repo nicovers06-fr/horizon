@@ -4,7 +4,7 @@ Ce guide couvre le **prototype autonome jouable** : téléphone Android, Meta Qu
 
 ## Premier lancement du mode Solo
 
-Sur un casque Android, prépare le jeu dans le panneau, puis sélectionne **Entrer en VR** avec le pointeur du casque. Sur téléphone, le jeu passe directement en 3D après préparation, sans ce bouton. Steam Frame ne passe pas par cet écran Android.
+Sur un casque Android, prépare le jeu dans le panneau, puis sélectionne **Entrer en VR** avec le pointeur du casque. Sur téléphone, le jeu passe directement en 3D après préparation, sans ce bouton. Steam Frame ne passe pas par cet écran Android. La version Solo de test n’utilise pas le fichier du sac de la démo : son inventaire ne se gère pas comme celui décrit dans le tableau ci-dessous.
 
 ## Jouer dans le monde
 

@@ -115,6 +115,15 @@ impl Default for Inventory {
 }
 
 impl Inventory {
+    pub(crate) fn for_scene(live: bool, demo_path: Option<&std::path::Path>) -> Self {
+        if live {
+            // The real server owns Solo player data, not the demo inventory store.
+            Self::default()
+        } else {
+            Self::with_storage(demo_path)
+        }
+    }
+
     pub(crate) fn with_storage(path: Option<&std::path::Path>) -> Self {
         let mut inventory = Self::default();
         match path
@@ -141,7 +150,7 @@ impl Inventory {
         inventory
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn storage_failed(&self) -> bool {
         self.failed
     }
@@ -1055,6 +1064,15 @@ impl VrPanel {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn solo_does_not_report_a_missing_demo_inventory_path() {
+        let solo = super::Inventory::for_scene(true, None);
+        let demo = super::Inventory::for_scene(false, None);
+        assert!(!solo.storage_failed());
+        assert!(demo.storage_failed());
+    }
+
     use super::*;
     #[test]
     fn left_panel_sits_behind_the_grip_and_inward() {

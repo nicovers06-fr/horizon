@@ -148,9 +148,10 @@ impl SoloEngine {
 
         // Registration is irreversible, even if a later resource table fails.
         static INITIALIZED: OnceLock<()> = OnceLock::new();
-        INITIALIZED
-            .set(())
-            .map_err(|_| "embedded solo initialization has already been attempted")?;
+        if INITIALIZED.set(()).is_err() {
+            stage("Solo: process already initialized");
+            return Err("embedded solo initialization has already been attempted".into());
+        }
 
         // A window-free host is still the client distribution: the integrated
         // server and the registration API need the same process snapshot as PC.

@@ -136,7 +136,7 @@ pub(crate) fn run(
     } else {
         Some(SampleSwitch::with_storage(save.as_deref())?)
     };
-    let mut inventory = Inventory::with_storage(save.as_deref());
+    let mut inventory = Inventory::for_scene(scene.is_live(), save.as_deref());
     if !scene.is_preview()
         && let Some(save) = save
         && let Err((_, error)) = scene.load(save)
