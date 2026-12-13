@@ -74,5 +74,24 @@ pub use horizon_client::solo_paths::SoloPaths;
 /// The host stages its own private copy and prepared resources first; this
 /// neither launches the desktop UI nor loads installed mods.
 pub fn prepare_embedded_solo(paths: SoloPaths) -> Result<SoloEngine, Box<dyn std::error::Error>> {
-    SoloEngine::initialize(paths, horizon_mod_host::install_embedded_solo_platform)
+    SoloEngine::initialize(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        false,
+    )
+}
+
+/// Developer entry point for the desktop content-only package pipeline. Mod
+/// switches and packages are read only from the caller-owned private copy.
+/// Native and Wasm modules are never loaded. Hosts must not offer this mode
+/// to players until their renderer and inventory can represent mod content.
+#[doc(hidden)]
+pub fn prepare_embedded_solo_with_data_mods(
+    paths: SoloPaths,
+) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        true,
+    )
 }

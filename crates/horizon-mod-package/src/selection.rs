@@ -98,6 +98,15 @@ pub fn content_packages_with_snapshot<'a>(
     })
 }
 
+/// Load the desktop instance's switches and package choices without admitting
+/// executable mod code. Embedded hosts call this only on explicit opt-in.
+pub fn enabled_data_only_packages(game_dir: &Path) -> Vec<SelectedPackage> {
+    let list = crate::mod_list::ModList::load(game_dir);
+    content_packages_with_snapshot(game_dir, &list.enabled, &[], None)
+        .filter(|selected| selected.package.manifest.wasm.is_none())
+        .collect()
+}
+
 /// Retains invalid package diagnostics and manifest identities for loader refusals.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn package_errors(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(String, String)> {
@@ -184,6 +193,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn embedded_selection_uses_desktop_switches_but_excludes_code() {
+        use sha2::{Digest, Sha512};
+
+        let home = Scratch::new();
+        let data = home.package(DIR, "world_data", false);
+        home.package(NATIVE_DIR, "native_code", true);
+        home.package(DIR, "off", false);
+        fs::write(home.0.join(DIR).join("invalid.hmod"), b"not a package").unwrap();
+        let wasm = wat::parse_str(
+            r#"(module (@custom "dylink.0" "\01\04\00\00\00\00")
+                (func (export "horizon_layout")) (func (export "horizon_in"))
+                (func (export "horizon_hook")))"#,
+        )
+        .unwrap();
+        let manifest = format!(
+            "id='wasm_code'\nname='Wasm test'\nversion='1'\napi='0.2'\n\
+             capabilities=['registries']\n[wasm]\nsha512='{:x}'\ntoolchain='1.99.1'\nbuilt_with='test'\n",
+            Sha512::digest(&wasm),
+        );
+        let wasm_path = home.0.join(DIR).join("wasm_code.hmod");
+        fs::write(
+            &wasm_path,
+            Package::write_files(&manifest, &[("mod.wasm", &wasm)]).unwrap(),
+        )
+        .unwrap();
+        assert!(Package::read(&wasm_path).unwrap().manifest.wasm.is_some());
+        assert!(enabled_data_only_packages(&home.0).is_empty());
+
+        fs::write(
+            home.0.join(crate::mod_list::FILE),
+            "mod.world_data:true\nmod.native_code:true\nmod.wasm_code:true\nmod.off:false\n",
+        )
+        .unwrap();
+        let paths: Vec<_> = enabled_data_only_packages(&home.0)
+            .into_iter()
+            .map(|selected| selected.path)
+            .collect();
+        assert_eq!(paths, [data]);
     }
 
     #[test]

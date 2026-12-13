@@ -31,3 +31,18 @@ remaining features without making an isolated demo a release gate for
 unrelated code. Java mod compatibility, where the PC installation opts
 into a separate bridge, is a distinct verification item, not an outcome
 implied by support for Horizon mods. See the [Horizon mod guide](modding/src/start/installing.md).
+
+### Content-only mod preparation check
+
+On a development machine, the existing `embedded_solo_smoke` example accepts
+`--data-mods` before its usual arguments. It reads the desktop
+`horizon-mods.txt` switches and `.hmod` packages from the staged private
+instance, uses Horizon's ordinary content loader, and bakes the desktop block
+atlas against the same registry used by the local server. In that mode pass
+the staged mod block's namespaced identifier instead of a numeric placed
+state, and give the fixture player that block in the selected slot. The
+example checks for baked geometry and a sprite layer before it places and
+reopens the block. Use your own prepared resources and a disposable creative
+save; do not copy credentials or Mojang files into the repository. This path does not
+execute Wasm or native mods, and the Android/VR APK does not enable it: the
+preview renderer still needs to consume Horizon's baked models and atlas.

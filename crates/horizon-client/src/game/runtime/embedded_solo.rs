@@ -3,8 +3,11 @@
 //! The caller owns its UI, staged save, local connection, and application lifecycle.
 use super::{Options, PackResources, Progress, Resources, Settings};
 use crate::solo_paths::{SessionLease, SoloPaths};
-use horizon_client::{Result, net::Session};
-use horizon_mod_package::selection::{Argument, LaunchArguments, ModSelectionContext};
+use horizon_assets::resource_source::ResourceRoot;
+use horizon_client::{Result, assets::RenderAssets, net::Session};
+use horizon_mod_package::selection::{
+    Argument, LaunchArguments, ModSelectionContext, enabled_data_only_packages,
+};
 use horizon_protocol::connection::Pipe;
 use horizon_protocol::{packets::configuration::ClientInformation, text::Language};
 use horizon_world::{item_defaults::ItemData, registry::BlockRegistry};
@@ -23,6 +26,7 @@ pub struct SoloEngine {
     options: Options,
     resources: Arc<Resources>,
     pack: PackResources,
+    render_root: ResourceRoot,
     settings: Settings,
     active: Arc<AtomicBool>,
     language: Arc<Language>,
@@ -50,6 +54,7 @@ impl SoloEngine {
     pub fn initialize(
         paths: SoloPaths,
         install_platform: impl FnOnce() -> Result<()>,
+        use_data_only_mods: bool,
     ) -> Result<Self> {
         if let Some(error) = super::missing_resources(paths.resources(), None) {
             return Err(error.into());
@@ -70,6 +75,12 @@ impl SoloEngine {
         options.player_name = None;
         options.spikes = None;
         options.developer_single_player = true;
+        if use_data_only_mods {
+            options.mods.selected = enabled_data_only_packages(paths.private_root()).into();
+            // The private integrated server belongs to a client installation.
+            // Keep client asset dependencies for an eventual shared renderer.
+            options.mods.jar_side = options.mods.installation_side;
+        }
         options.solo_paths = Some(Arc::new(paths));
         let paths = options.solo_paths.as_deref().unwrap();
 
@@ -100,8 +111,8 @@ impl SoloEngine {
             ..Settings::default()
         };
         let loaded = super::load_resources(
-            root,
-            Vec::new(),
+            root.clone(),
+            super::pack_finders::data_packs(&options.mods),
             None,
             paths.resources(),
             &settings,
@@ -116,6 +127,7 @@ impl SoloEngine {
             options,
             resources: loaded.resources,
             pack: loaded.pack,
+            render_root: root,
             settings,
             active: Arc::new(AtomicBool::new(false)),
             language,
@@ -125,6 +137,13 @@ impl SoloEngine {
     /// The canonical block states behind the local server's chunk packets.
     pub fn block_registry(&self) -> &'static BlockRegistry {
         self.pack.assets.registry
+    }
+
+    /// Bake the desktop block models and atlas over the registry that owns
+    /// the local server's wire IDs. A host should load this on a worker and
+    /// retain the result; headless callers do not allocate a graphical atlas.
+    pub fn load_block_render_assets(&self) -> Result<RenderAssets> {
+        self.pack.assets.reload(&self.render_root)
     }
 
     /// Start the same integrated worker the desktop window uses. No world is
