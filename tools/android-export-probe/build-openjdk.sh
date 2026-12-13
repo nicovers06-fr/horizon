@@ -67,6 +67,14 @@ done
 # This is a separate cross toolchain; host generators must run with host clang.
 export CC="$ndk_bin/$target-clang" CXX="$ndk_bin/$target-clang++"
 export BUILD_CC="$(command -v clang)" BUILD_CXX="$(command -v clang++)"
+# Keep host libc headers out of the Android compiler search path. These
+# two header families supply declarations for optional desktop libraries.
+mkdir "$work/desktop-headers"
+cp -R /usr/include/cups /usr/include/fontconfig "$work/desktop-headers/"
+printf '%s\n' '#include <stdlib.h>' '#include <cups/cups.h>' \
+  '#include <fontconfig/fontconfig.h>' '#ifndef __BIONIC__' \
+  '#error Expected Android Bionic headers' '#endif' |
+  "$CC" -I"$work/desktop-headers" -x c -fsyntax-only -
 cd "$work/openjdk"
 bash ./configure --with-conf-name=android-arm64 \
   --with-boot-jdk="$work/boot" --openjdk-target=aarch64-linux-android \
@@ -76,7 +84,7 @@ bash ./configure --with-conf-name=android-arm64 \
   --with-extra-ldflags="-L$work/stubs -Wl,-z,max-page-size=16384,-z,common-page-size=16384,--undefined-version" \
   --enable-headless-only=yes --disable-precompiled-headers --disable-warnings-as-errors \
   --enable-option-checking=fatal --with-freetype=bundled --with-zlib=bundled \
-  --with-cups-include=/usr/include --with-fontconfig-include=/usr/include \
+  --with-cups-include="$work/desktop-headers" --with-fontconfig-include="$work/desktop-headers" \
   --with-native-debug-symbols=none --with-debug-level=release --with-jvm-variants=server \
   AR="$ndk_bin/llvm-ar" OBJCOPY="$ndk_bin/llvm-objcopy" \
   RANLIB="$ndk_bin/llvm-ranlib" STRIP="$ndk_bin/llvm-strip"
