@@ -37,3 +37,17 @@ trigger misses or the player pushes against a wall. Unsupported materials use
 the stone sound; the full sound pack remains available in the overlay ZIP.
 This APK uses the existing creative-world playtest. It does not contain
 Mojang media/data or replace the separate Horizon Solo port.
+
+## Measure what still uses base textures
+
+Run this against a locally prepared 26.3 resources folder:
+
+```sh
+python3 tools/original-media/relief_coverage.py /path/to/prepared-resources
+python3 tools/original-media/relief_coverage.py /path/to/prepared-resources --require-complete
+```
+
+The report only reads file names. It lists unmatched texture keys by family;
+the strict command fails while a base PNG remains uncovered. This is a coverage
+check, not a check of animation metadata, sounds, artwork quality, game parity,
+or real-device behavior. Keep the report local unless you mean to share it.
