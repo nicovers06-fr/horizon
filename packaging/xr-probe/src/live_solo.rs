@@ -67,6 +67,7 @@ impl LiveScene {
             play,
             registry,
             render,
+            geometry,
             base: None,
             tiles: vec![None; TILES],
             loaded: vec![false; TILES],
