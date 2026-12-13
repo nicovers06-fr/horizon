@@ -29,6 +29,11 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$root"
 args=()
 first_run="${XR_HORIZON_FIRST_RUN_PAYLOAD:-0}"
+unsigned="${XR_UNSIGNED_FIRST_RUN:-0}"
+if [[ $unsigned != 0 && ( $unsigned != 1 || $first_run != 1 ) ]]; then
+  echo 'XR_UNSIGNED_FIRST_RUN=1 is only for first-run build verification' >&2
+  exit 1
+fi
 relief="${XR_HORIZON_RELIEF:-0}"
 if [[ $relief == 1 && ( ${XR_HORIZON_MESH_PROBE:-0} != 1 || ${XR_HORIZON_LIVE_SOLO:-0} == 1 ) ]]; then
   echo 'The Relief playtest requires XR_HORIZON_MESH_PROBE=1 and is not the first-solo build' >&2
@@ -45,8 +50,10 @@ fi
 manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
 if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
-  : "${XR_DEBUG_KEYSTORE:?Standalone solo requires the existing Android test keystore}"
-  [[ -f $XR_DEBUG_KEYSTORE ]] || { echo "Existing solo test keystore not found" >&2; exit 1; }
+  if [[ $unsigned == 0 ]]; then
+    : "${XR_DEBUG_KEYSTORE:?Standalone solo requires the existing Android test keystore}"
+    [[ -f $XR_DEBUG_KEYSTORE ]] || { echo "Existing solo test keystore not found" >&2; exit 1; }
+  fi
   args+=(--manifest-path "$root/../xr-solo/Cargo.toml")
   manifest="$work/AndroidManifest.xml"
   sed -e 's/fr.nicovers06.horizonxrprobe/fr.nicovers06.horizonxrrenderprobe/' \
@@ -159,6 +166,11 @@ if [[ $first_run == 1 ]]; then
     "$work/base.apk" "$work/jvm" "$work/exporters"
 fi
 "$tools/zipalign" -P 16 -f 4 "$work/base.apk" "$work/aligned.apk"
+if [[ $unsigned == 1 ]]; then
+  "$tools/zipalign" -c -P 16 4 "$work/aligned.apk"
+  cp -- "$work/aligned.apk" "$out/horizon-xr-solo-first-run-unsigned.apk"
+  exit 0
+fi
 # Existing debug keystore can be reused for updates. If absent, keep the test key temporary.
 # Public debug credentials are not used to protect any production key or identity.
 key="${XR_DEBUG_KEYSTORE:-$work/debug.keystore}"

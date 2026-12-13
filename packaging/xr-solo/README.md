@@ -99,3 +99,10 @@ the actual game host and both render paths remain Rust. The first-run build
 needs a host JDK (`javac`) and Android build tools (`d8`) in addition to the
 signed runtime and exporter inputs. No downloaded game data is put back into
 the APK. Phone and headset startup must be verified separately on hardware.
+
+The branch-only **XR Solo first-run APK assembly** job builds an aligned,
+unsigned APK for a separate signing step. Do not try to install the unsigned
+artifact. The existing debug key is never read by GitHub Actions. The job
+validates the complete APK envelope and retains the OpenJDK source and patch
+separately. Never upload prepared worlds, runtime game inputs or a signing key
+with these artifacts.
