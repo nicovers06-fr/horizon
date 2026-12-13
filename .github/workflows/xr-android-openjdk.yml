@@ -35,12 +35,19 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends \
             autoconf m4 clang libfontconfig-dev libcups2-dev pkg-config
-          sdkmanager --install 'ndk;28.2.13676358'
+          # Official Linux r28c archive: https://github.com/android/ndk/wiki/Unsupported-Downloads
+          archive="$RUNNER_TEMP/android-ndk-r28c-linux.zip"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 300 --retry 2 --output "$archive" \
+            https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          printf '%s  %s\n' a7b54a5de87fecd125a17d54f73c446199e72a64 "$archive" | sha1sum --strict -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          rm -- "$archive"
       - name: Build ARM64 from pinned sources
         run: |
           set -o pipefail
           tools/android-export-probe/build-openjdk.sh --build \
-            "$RUNNER_TEMP/xr-jdk-source" "$ANDROID_HOME/ndk/28.2.13676358" \
+            "$RUNNER_TEMP/xr-jdk-source" "$RUNNER_TEMP/android-ndk-r28c" \
             2>&1 | tee "$RUNNER_TEMP/xr-openjdk-build.log"
       - name: Keep build diagnostics
         if: always()
