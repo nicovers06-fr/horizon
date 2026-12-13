@@ -89,8 +89,29 @@ def prepare(root, original):
         "// dlvsym is not a part of POSIX",
         1,
     ))
+    # Android APK extraction flattens installed JNI libraries. Bionic resolves
+    # a libjvm link to that installed location, without the JDK directory tree.
+    # The launcher provides JAVA_HOME for its private, non-executable image.
+    source = path.read_text()
+    boot = "    Arguments::set_java_home(buf);\n    if (!set_boot_path('/', ':')) {"
+    if source.count(boot) != 1:
+        raise ValueError("unexpected HotSpot boot path initialization")
+    path.write_text(source.replace(boot, """    Arguments::set_java_home(buf);
+#ifdef __ANDROID__
+    const char* image_home = ::getenv("JAVA_HOME");
+    if (image_home != nullptr && image_home[0] == '/') {
+      char image_lib[MAXPATHLEN];
+      const int length = jio_snprintf(image_lib, sizeof(image_lib), "%s/lib", image_home);
+      if (length < 0 || static_cast<size_t>(length) >= sizeof(image_lib)) {
+        vm_exit_during_initialization("Android Java image path exceeds limit.", nullptr);
+      }
+      Arguments::set_dll_dir(image_lib);
+      Arguments::set_java_home(image_home);
+    }
+#endif
+    if (!set_boot_path('/', ':')) {""", 1))
     git("diff", "--check")
-    print(f"Applied pinned Android port to {JDK_SOURCE}; rebased two known hunks and selected the API-level dlvsym shim.")
+    print(f"Applied pinned Android port to {JDK_SOURCE}; rebased known hunks and applied Android ABI and boot-path fixes.")
 
 
 if __name__ == "__main__":
