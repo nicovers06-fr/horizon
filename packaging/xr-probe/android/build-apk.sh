@@ -138,11 +138,16 @@ elif [[ ${XR_HORIZON_RENDER_PROBE:-0} == 1 ]]; then
   apk=horizon-xr-render-probe-debug.apk
 fi
 : "${XR_LOADER_AAR:=$work/openxr-loader.aar}"
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" -o "$work/base.apk"
+if [[ $first_run == 1 ]]; then
+  # The complete verified payload must be accepted before the long Rust link.
+  python3 "$root/android/append-first-run-payload.py" \
+    "$work/base.apk" "$work/jvm" "$work/exporters"
+fi
 "$root/android/prepare-openxr-loader.sh" "$XR_LOADER_AAR"
 cargo build --locked --release --lib --target aarch64-linux-android "${args[@]}"
 unzip -p "$XR_LOADER_AAR" jni/arm64-v8a/libopenxr_loader.so > "$work/libopenxr_loader.so"
 unzip -p "$XR_LOADER_AAR" META-INF/LICENSE > "$work/OpenXR-Loader-LICENSE.txt"
-"$tools/aapt2" link -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 python3 - "$work" "$CARGO_TARGET_DIR" <<'PY'
 from pathlib import Path
 import sys
@@ -161,10 +166,6 @@ with zipfile.ZipFile(work / "base.apk", "a", compression=zipfile.ZIP_STORED) as 
                 if name.startswith("assets/relief/sounds/") and name.endswith(".ogg"):
                     apk.writestr(name, relief.read(name))
 PY
-if [[ $first_run == 1 ]]; then
-  python3 "$root/android/append-first-run-payload.py" \
-    "$work/base.apk" "$work/jvm" "$work/exporters"
-fi
 "$tools/zipalign" -P 16 -f 4 "$work/base.apk" "$work/aligned.apk"
 if [[ $unsigned == 1 ]]; then
   "$tools/zipalign" -c -P 16 4 "$work/aligned.apk"

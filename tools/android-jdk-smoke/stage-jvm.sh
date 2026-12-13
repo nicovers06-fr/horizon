@@ -38,7 +38,18 @@ done
 cp "$rt"/lib/{modules,jvm.cfg,tzdb.dat} "$assets/runtime/"
 cp "$rt"/lib/security/{cacerts,blocked.certs,public_suffix_list.dat} "$assets/security/"
 cp -RL "$rt/conf" "$assets/conf"
-cp -R "$rt/legal" "$assets/openjdk-legal"
+# OpenJDK points many modules at the same license via relative symlinks.
+# Resolve only links to regular notices in this exact verified legal tree.
+legal=$(realpath -e "$rt/legal")
+[[ "$legal" == "$rt/legal" ]] || { echo 'Unexpected Java legal directory link' >&2; exit 1; }
+while IFS= read -r -d '' link; do
+  target=$(realpath -e "$link")
+  [[ "$target" == "$legal/"* && -f "$target" ]] || {
+    echo 'Invalid OpenJDK license notice link' >&2
+    exit 1
+  }
+done < <(find "$legal" -type l -print0)
+cp -RL "$legal" "$assets/openjdk-legal"
 # Only data sits in the app-writable runtime image, copied by the host.
 # A .so marker is an empty filename; actual ELF bytes only go into APK lib/.
 if [[ -n $(find "$assets" -type f -name '*.so' -size +0c -print -quit) ]]; then
