@@ -72,3 +72,18 @@ patches and license notices if publishing a runtime. Verify executable code
 comes only from the installed signed package, then check an original Java
 test and a real pinned Horizon exporter against the desktop result before
 enabling Android resource preparation.
+
+### Reproduce the source candidate
+
+`build-openjdk.sh --source-only NEW_DIRECTORY` fetches the exact upstream
+tag, verifies its commit and the patch's SHA-256, and reconstructs the
+patch deterministically. The two known conflicts in the older Android
+port are reconciled without accepting any unexpected rejected hunks.
+
+`build-openjdk.sh --build NEW_DIRECTORY NDK_R28C_DIRECTORY` additionally
+uses a checksum-pinned host boot JDK, cross-compiles with NDK r28c, and
+requires the ABI gate on the built image. The dedicated workflow is
+restricted to this port's feature branch. Its output, if successful, is a
+**candidate** with its original corresponding source and applied patch.
+No Minecraft data or app signing keys are used, and it is not an APK or
+evidence of a working JVM on a phone.
