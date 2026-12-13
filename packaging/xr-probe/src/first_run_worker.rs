@@ -19,6 +19,7 @@ use std::{
 #[derive(Debug)]
 pub(crate) enum Stage {
     ReadPackage,
+    BeginDownload,
     Download(horizon_prepare::official_inputs::InputProgress),
     Prepare(f32),
     Verify,
@@ -106,12 +107,14 @@ fn start(
                 ensure!(!stop(), "first-run preparation cancelled");
                 let download = slot.scratch().join("download");
                 fs::create_dir(&download)?;
+                notify(Stage::BeginDownload);
                 acquire(&payload.exporters, &download, &stop, &|p| {
                     notify(Stage::Download(p));
                 })
                 .context("could not acquire verified first-run inputs")?;
                 ensure!(!stop(), "first-run preparation cancelled");
 
+                notify(Stage::Prepare(0.0));
                 let executable = payload
                     .java
                     .file_name()

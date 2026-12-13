@@ -9,7 +9,8 @@ import zipfile
 
 append = runpy.run_path(str(Path(__file__).with_name("append-first-run-payload.py")))["append"]
 
-verify = runpy.run_path(str(Path(__file__).with_name("verify-first-run-apk.py")))["verify"]
+envelope = runpy.run_path(str(Path(__file__).with_name("verify-first-run-apk.py")))
+verify = envelope["verify"]
 
 
 class PayloadTest(unittest.TestCase):
@@ -76,6 +77,13 @@ class PayloadTest(unittest.TestCase):
             apk.writestr("assets/foreign.jar", b"fixture")
         with self.assertRaisesRegex(ValueError, "unexpected APK member: assets/foreign.jar"):
             verify(self.apk)
+
+    def test_large_modules_need_the_exact_runtime_path(self):
+        actual_image_size = 150_232_464
+        limit = envelope["file_limit"]
+        self.assertLessEqual(actual_image_size, limit("jvm/runtime/modules"))
+        self.assertGreater(actual_image_size, limit("jvm/runtime/jvm.cfg"))
+        self.assertGreater(actual_image_size, limit("jvm/openjdk-legal/modules"))
 
     def test_foreign_minecraft_archive_does_not_change_apk(self):
         self.write(self.exporters, "exporters/client/dev/horizonlab/parity/client.jar", b"foreign")

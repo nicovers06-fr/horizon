@@ -191,7 +191,7 @@ public final class SetupActivity extends NativeActivity {
         cancel.setText(running ? (french ? "Annuler" : "Cancel") : (french ? "Quitter" : "Exit"));
         progress.setVisibility(running ? View.VISIBLE : View.GONE);
         progress.setIndeterminate(percent < 0);
-        if (percent >= 0) progress.setProgress(percent);
+        if (running && percent >= 0) progress.setProgress(percent);
         switch (state) {
             case 1: status.setText(french ? "Préparation de l’application…" : "Preparing the app…"); break;
             case 2: status.setText(french ? "Téléchargement des données vérifiées…" : "Downloading verified data…"); break;
@@ -199,9 +199,23 @@ public final class SetupActivity extends NativeActivity {
             case 4: status.setText(french ? "Vérification avant démarrage…" : "Checking before launch…"); break;
             case 5: status.setText(french ? "Préparation annulée. Aucun monde n’a été remplacé."
                     : "Setup cancelled. No world was replaced."); break;
-            default: status.setText(french ? "La préparation a échoué. Vérifie la connexion et l’espace disponible, puis réessaie."
-                    : "Setup failed. Check your connection and free space, then try again."); break;
+            default: showFailure(percent); break;
         }
+    }
+
+    private void showFailure(int phase) {
+        final String detail;
+        switch (phase) {
+            case 1: detail = french ? "lecture du kit embarqué" : "reading the bundled setup kit"; break;
+            case 2: detail = french ? "récupération des données vérifiées" : "acquiring verified data"; break;
+            case 3: detail = french ? "préparation locale du jeu" : "preparing the game on this device"; break;
+            case 4: detail = french ? "vérification du monde" : "validating the world"; break;
+            default: phase = 0; detail = french ? "étape inconnue" : "unknown stage"; break;
+        }
+        String code = "FR0" + phase;
+        markStartup(code + " first-run preparation stopped");
+        status.setText((french ? "La préparation s’est arrêtée : " : "Setup stopped: ")
+                + detail + " (" + code + ")");
     }
 
     private TextView text(String value, int size) {

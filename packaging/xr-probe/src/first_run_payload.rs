@@ -10,6 +10,9 @@ const INDEX: &str = "payload-v1.tsv";
 const MAX_INDEX: u64 = 256 << 10;
 const MAX_PAYLOAD: u64 = 256 << 20;
 const MAX_FILE: u64 = 128 << 20;
+// The pinned Bionic Java 25 image's modules member is 150,232,464 bytes.
+// Keep every other file's bound unchanged and preserve the aggregate limit.
+const MAX_JAVA_MODULES: u64 = 160 << 20;
 const MAX_ENTRIES: usize = 4096;
 
 #[derive(Debug)]
@@ -99,6 +102,14 @@ fn inspect(name: &str) -> Result<(PathBuf, Option<&str>)> {
     anyhow::bail!("unexpected first-run payload file");
 }
 
+fn file_limit(name: &str) -> u64 {
+    if name == "jvm/runtime/modules" {
+        MAX_JAVA_MODULES
+    } else {
+        MAX_FILE
+    }
+}
+
 fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|info| info.is_file())
 }
@@ -149,7 +160,7 @@ pub(crate) fn stage<R: Read>(
             .checked_add(size)
             .context("oversized first-run payload")?;
         ensure!(
-            size <= MAX_FILE && total <= MAX_PAYLOAD && files.len() < MAX_ENTRIES,
+            size <= file_limit(name) && total <= MAX_PAYLOAD && files.len() < MAX_ENTRIES,
             "oversized first-run payload"
         );
         files.push((name, size, target, link));
@@ -257,6 +268,16 @@ mod tests {
             });
         files.insert(INDEX.to_owned(), index.into_bytes());
         (paths, files)
+    }
+
+    #[test]
+    fn only_the_pinned_runtime_module_path_gets_the_larger_limit() {
+        let modules = "jvm/runtime/modules";
+        assert!(150_232_464 <= file_limit(modules));
+        assert!(file_limit(modules) < MAX_PAYLOAD);
+        assert!(150_232_464 > file_limit("jvm/runtime/jvm.cfg"));
+        assert!(150_232_464 > file_limit("horizon/exporters/manifest.json"));
+        assert_eq!(file_limit("jvm/openjdk-legal/modules"), MAX_FILE);
     }
 
     #[test]

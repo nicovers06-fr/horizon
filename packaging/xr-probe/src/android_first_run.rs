@@ -14,6 +14,7 @@ pub(crate) fn prepare(
     call(app, Ui::Show)?;
     let mut worker = None::<Worker>;
     let mut cancel_requested = false;
+    let mut failed_stage = 1;
     loop {
         // Keep NativeActivity responsive even when the real preparation takes minutes.
         let mut closed = false;
@@ -37,11 +38,12 @@ pub(crate) fn prepare(
         match call(app, Ui::Choice)? {
             1 if worker.is_none() => {
                 cancel_requested = false;
+                failed_stage = 1;
                 match first_run_worker::start_authorized(app.clone(), private.to_path_buf()) {
                     Ok(started) => worker = Some(started),
                     Err(error) => {
                         log::warn!("Horizon first run could not start: {error:#}");
-                        call(app, Ui::State(6, -1))?;
+                        call(app, Ui::State(6, failed_stage))?;
                     }
                 }
             }
@@ -63,8 +65,16 @@ pub(crate) fn prepare(
             let mut completed = false;
             for _ in 0..64 {
                 match active.events.try_recv() {
-                    Ok(Stage::ReadPackage) => display = Some((1, -1)),
+                    Ok(Stage::ReadPackage) => {
+                        failed_stage = 1;
+                        display = Some((1, -1));
+                    }
+                    Ok(Stage::BeginDownload) => {
+                        failed_stage = 2;
+                        display = Some((2, -1));
+                    }
                     Ok(Stage::Download(bytes)) => {
+                        failed_stage = 2;
                         let percent = if bytes.total_bytes > 0 {
                             (bytes.verified_bytes.saturating_mul(100) / bytes.total_bytes).min(100)
                                 as i32
@@ -74,9 +84,13 @@ pub(crate) fn prepare(
                         display = Some((2, percent));
                     }
                     Ok(Stage::Prepare(fraction)) => {
+                        failed_stage = 3;
                         display = Some((3, (fraction.clamp(0.0, 1.0) * 100.0) as i32));
                     }
-                    Ok(Stage::Verify) => display = Some((4, -1)),
+                    Ok(Stage::Verify) => {
+                        failed_stage = 4;
+                        display = Some((4, -1));
+                    }
                     Ok(Stage::Ready(Ok(paths))) => {
                         call(app, Ui::Hide)?;
                         return Ok(Some(paths));
@@ -95,7 +109,14 @@ pub(crate) fn prepare(
             }
             if completed {
                 worker = None;
-                call(app, Ui::State(if cancel_requested { 5 } else { 6 }, -1))?;
+                call(
+                    app,
+                    if cancel_requested {
+                        Ui::State(5, -1)
+                    } else {
+                        Ui::State(6, failed_stage)
+                    },
+                )?;
             } else if let Some((stage, percent)) = display
                 && !cancel_requested
             {

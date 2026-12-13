@@ -6,6 +6,16 @@ import zipfile
 
 PREFIX = "assets/first-run/"
 INDEX = PREFIX + "payload-v1.tsv"
+# Match first_run_payload.rs so an APK that the runtime refuses cannot ship.
+MAX_INDEX = 256 << 10
+MAX_PAYLOAD = 256 << 20
+MAX_FILE = 128 << 20
+MAX_JAVA_MODULES = 160 << 20
+MAX_ENTRIES = 4096
+
+
+def file_limit(path):
+    return MAX_JAVA_MODULES if path == "jvm/runtime/modules" else MAX_FILE
 REQUIRED = {
     "AndroidManifest.xml",
     "classes.dex",
@@ -59,10 +69,15 @@ def verify(apk):
             ):
                 continue
             raise ValueError(f"unexpected APK member: {name}")
+        if archive.getinfo(INDEX).file_size > MAX_INDEX:
+            raise ValueError("first-run payload index too large")
         rows = archive.read(INDEX).decode("ascii").splitlines()
         if not rows or rows.pop(0) != "horizon-first-run-v1":
             raise ValueError("invalid index version")
+        if len(rows) > MAX_ENTRIES:
+            raise ValueError("too many payload files")
         paths = set()
+        total = 0
         for row in rows:
             length, path = row.split("\t", 1)
             if path in paths or not valid_asset(path) or not re.fullmatch(r"[a-zA-Z0-9_./$-]+", path):
@@ -73,8 +88,12 @@ def verify(apk):
                 raise ValueError("forbidden archive or executable in writable assets")
             if not length.isascii() or not length.isdecimal():
                 raise ValueError("invalid recorded size")
+            size = int(length)
+            total += size
+            if size > file_limit(path) or total > MAX_PAYLOAD:
+                raise ValueError(f"oversized first-run payload: {path}")
             info = archive.getinfo(PREFIX + path)
-            if int(length) != info.file_size or (path.startswith("jvm/links/") and info.file_size):
+            if size != info.file_size or (path.startswith("jvm/links/") and info.file_size):
                 raise ValueError(f"mismatched payload size: {path}")
             paths.add(path)
         actual_payload = {n for n in names if n.startswith(PREFIX)}
