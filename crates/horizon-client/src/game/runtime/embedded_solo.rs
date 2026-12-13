@@ -88,7 +88,26 @@ impl SoloEngine {
         use_data_only_mods: bool,
         default_art: &[(&str, &[u8])],
     ) -> Result<Self> {
+        Self::initialize_traced(
+            paths,
+            install_platform,
+            use_data_only_mods,
+            default_art,
+            |_| {},
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn initialize_traced(
+        paths: SoloPaths,
+        install_platform: impl FnOnce() -> Result<()>,
+        use_data_only_mods: bool,
+        default_art: &[(&str, &[u8])],
+        mut stage: impl FnMut(&'static str),
+    ) -> Result<Self> {
+        stage("Solo: verify bundled textures");
         let default_art = checked_textures(default_art)?;
+        stage("Solo: verify prepared game data");
         if let Some(error) = super::missing_resources(paths.resources(), None) {
             return Err(error.into());
         }
@@ -100,9 +119,11 @@ impl SoloEngine {
             },
             rest: vec![Argument::Switch("--headless".to_owned())],
         };
-        let mut options = Options::from_launch(launch.clone())?
+        stage("Solo: configure private game data");
+        // A NativeActivity is not a standalone executable; its known resources
+        // directory needs no executable-relative discovery.
+        let mut options = Options::from_launch_at(launch.clone(), paths.resources().to_owned())?
             .ok_or("could not initialize embedded solo options")?;
-        options.resources = paths.resources().to_owned();
         options.execution_role = super::execution_role::ExecutionRole::IntegratedServer;
         options.game_dir = None;
         options.session_file = None;
@@ -133,12 +154,15 @@ impl SoloEngine {
         horizon_client::logging::set_game_home(paths.private_root().to_owned());
         horizon_client::logging::set_player_dir(paths.private_root().to_owned());
         let started = Instant::now();
+        stage("Solo: install engine services");
         install_platform()?;
         horizon_client::pack_formats::install();
         crate::entry::install_engine_data_hooks();
         super::native_hooks::install_block_contact_hooks();
         horizon_world::datafix::set_resources(paths.resources());
+        stage("Solo: register game data");
         super::register_game_data(&options, paths.resources(), |_| Ok(()))?;
+        stage("Solo: compose game resources");
         let root = super::mods::content_root_at(
             paths.resources(),
             &options.mods,
@@ -150,6 +174,7 @@ impl SoloEngine {
             simulation_distance: 4,
             ..Settings::default()
         };
+        stage("Solo: load game resources");
         let loaded = super::load_resources(
             root.clone(),
             super::pack_finders::data_packs(&options.mods),
@@ -165,6 +190,7 @@ impl SoloEngine {
         // World generation must read the same composed tables as the registry.
         // Keep SoloPaths on the original input so it still validates the private save.
         options.resources = loaded.root.clone();
+        stage("Solo: load game language");
         let language = Arc::new(horizon_client::net::load_language(&loaded.root));
         Ok(Self {
             options,

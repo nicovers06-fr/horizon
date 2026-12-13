@@ -20,6 +20,7 @@ on:
       - "crates/horizon-prepare/**"
       - "packaging/xr-probe/android/*first-run-payload.py"
       - "crates/horizon-client/src/game/runtime/embedded_solo.rs"
+      - "crates/horizon-client/src/game/runtime/launch_options.rs"
       - "crates/horizon-client/src/game/modding/mods/mod.rs"
       - "crates/horizon-client/src/mod_content*.rs"
       - "crates/horizon-game/src/lib.rs"
@@ -76,7 +77,9 @@ jobs:
       - name: Confirm selected resource packs win over Relief
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo +1.97.0 test --locked -p horizon-client-lib --lib --no-default-features solo_default_art_yields_to_selected_pack_without_losing_mod_data
+        run: |
+          cargo +1.97.0 test --locked -p horizon-client-lib --lib --no-default-features solo_default_art_yields_to_selected_pack_without_losing_mod_data
+          cargo +1.97.0 test --locked -p horizon-client-lib --lib --no-default-features embedded_launch_uses_the_hosts_prepared_resource_path
       - name: Confirm first-run cancellation and save protection
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'

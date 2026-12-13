@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 use coords::{absolute_block, hit_point, local_index};
 use glam::Vec3;
 use horizon_game::{
-    RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose, prepare_embedded_solo_with_default_art,
+    RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose,
+    prepare_embedded_solo_with_default_art_traced,
 };
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 use std::sync::Arc;
@@ -33,8 +34,8 @@ fn engine_error(e: Box<dyn std::error::Error>) -> anyhow::Error {
 impl LiveScene {
     pub(crate) fn new(paths: SoloPaths, mut stage: impl FnMut(&'static str)) -> Result<Self> {
         stage("Solo: initialize game data");
-        let engine =
-            prepare_embedded_solo_with_default_art(paths, TEXTURES).map_err(engine_error)?;
+        let engine = prepare_embedded_solo_with_default_art_traced(paths, TEXTURES, &mut stage)
+            .map_err(engine_error)?;
         let registry = engine.block_registry();
         stage("Solo: bake block models and atlas");
         let render = Arc::new(engine.load_block_render_assets().map_err(engine_error)?);
