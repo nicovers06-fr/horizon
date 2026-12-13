@@ -118,7 +118,6 @@ pub(crate) fn classes(run: &Run) -> Result<PathBuf, String> {
         fs::remove_dir_all(&cached).map_err(|e| e.to_string())?;
     }
     mkdir(&cached)?;
-    let jdk = java::find(run.java_major, &[run.jdk.home()])?;
     // The two sides compile at once: neither reads the other's classes.
     let sides = [
         ("server", SERVER, &run.server_classpath),
@@ -141,7 +140,8 @@ pub(crate) fn classes(run: &Run) -> Result<PathBuf, String> {
             arg(&classes),
         ];
         args.extend(mains.iter().map(|n| arg(&run.oracle(&format!("{n}.java")))));
-        jdk.javac(run.java_major, &args, &log)?;
+        run.engine
+            .compile(run.java_major, &args, &run.local, &log)?;
         let validate = vec![
             "-Xverify:all".into(),
             "-cp".into(),
@@ -156,7 +156,7 @@ pub(crate) fn classes(run: &Run) -> Result<PathBuf, String> {
             arg(&classes),
         ];
         // No exporter executes here: resolve every class and its signatures against pinned jars.
-        run.jdk.java(&validate, Some(&run.local), &log)?;
+        run.engine.execute(&validate, &run.local, &log)?;
         (run.log)(&format!(
             "Compiled {side} exporters{}",
             crate::took(started)

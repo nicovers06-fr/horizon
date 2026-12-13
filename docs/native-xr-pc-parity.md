@@ -122,3 +122,20 @@ cargo run --no-default-features -p horizon-game --example first_solo_world -- \
 This does not yet prepare the official resources on Android. It verifies
 that a compatible prepared resource folder is enough to start world
 creation, even when there is no save to import.
+
+### Preparation runtime boundary
+
+`horizon_prepare::prepare_with_runtime` accepts a launcher-owned
+`runtime::ExportRuntime`. It checks the required Java major before
+creating preparation directories, then routes class compilation, validation,
+one-shot exporters and vanilla data generation through that runtime. The
+desktop CLI still uses its existing JDK discovery and reusable JVM
+workers. A supplied runtime runs one-shot jobs in private working
+directories and can serialize them to limit memory use. A matching validated
+bundle of Horizon's own exporter classes avoids on-device compilation.
+
+This is not an Android JVM implementation. The Android app must package
+and verify a compatible runtime and launch it in a separate app process:
+a Java export may redirect process-wide streams or call `System.exit`.
+Do not run an exporter inside the native game activity, or select a
+runtime or class bundle from imported world files.
