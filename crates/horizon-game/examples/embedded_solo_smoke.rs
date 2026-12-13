@@ -13,7 +13,11 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn wait_for(play: &mut SoloPlay, mut observed: impl FnMut(&SoloPlay) -> bool) -> Result<()> {
+fn wait_for(
+    play: &mut SoloPlay,
+    phase: &str,
+    mut observed: impl FnMut(&SoloPlay) -> bool,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         play.poll()?;
@@ -21,7 +25,13 @@ fn wait_for(play: &mut SoloPlay, mut observed: impl FnMut(&SoloPlay) -> bool) ->
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err("timed out waiting for authoritative solo state".into());
+            return Err(format!(
+                "timed out during {phase}; playable={}, pose={:?}, ack={:?}",
+                play.playable(),
+                play.pose().map(|p| p.feet),
+                play.acknowledged_sequence()
+            )
+            .into());
         }
         thread::park_timeout(Duration::from_millis(10));
     }
@@ -45,6 +55,7 @@ fn main() -> Result<()> {
     ];
     let before = before.parse::<i32>()?;
     let paths = SoloPaths::existing(Path::new(resources), Path::new(private), world)?;
+    horizon_client::logging::init(&std::fs::canonicalize(private)?, "Embedded solo smoke");
     let engine = if mods {
         prepare_embedded_solo_with_data_mods(paths)?
     } else {
@@ -84,7 +95,9 @@ fn main() -> Result<()> {
     let state = |play: &SoloPlay| play.view().and_then(|view| view.block(cell));
 
     let mut play = engine.open_play(player)?;
-    wait_for(&mut play, |p| p.playable() && state(p).is_some())?;
+    wait_for(&mut play, "initial load", |p| {
+        p.playable() && state(p).is_some()
+    })?;
     if state(&play) != Some(before) {
         return Err("initial authoritative block does not match the fixture".into());
     }
@@ -99,11 +112,13 @@ fn main() -> Result<()> {
             f64::from(cell[2]) + 0.5,
         ],
     })?;
-    wait_for(&mut play, |p| state(p) == Some(placed))?;
+    wait_for(&mut play, "block placement", |p| state(p) == Some(placed))?;
     play.stop()?;
 
     let mut reopened = engine.open_play(player)?;
-    wait_for(&mut reopened, |p| p.playable() && state(p).is_some())?;
+    wait_for(&mut reopened, "reopen", |p| {
+        p.playable() && state(p).is_some()
+    })?;
     if state(&reopened) != Some(placed) {
         return Err("authoritative edit did not survive reloading the save".into());
     }

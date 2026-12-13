@@ -81,6 +81,7 @@ pub struct SoloPlay {
     sequence: i32,
     ack: Option<i32>,
     correction: u64,
+    loaded_sent: bool,
 }
 
 impl SoloEngine {
@@ -95,6 +96,7 @@ impl SoloEngine {
             sequence: 0,
             ack: None,
             correction: 0,
+            loaded_sent: false,
         })
     }
 }
@@ -111,6 +113,13 @@ impl SoloPlay {
                 let (event, _lease) = receipt.into_parts();
                 self.event(event)?;
             }
+        }
+        // The server gates interactions until it hears PlayerLoaded, just as
+        // it does for the desktop client. Wait for the authoritative spawn
+        // section, and queue this before the host can send input.
+        if !self.loaded_sent && self.playable() {
+            self.send(S::PlayerLoaded(Empty));
+            self.loaded_sent = true;
         }
         Ok(())
     }
@@ -133,6 +142,7 @@ impl SoloPlay {
             Event::Reconfiguring => {
                 self.replica = None;
                 self.pose = None;
+                self.loaded_sent = false;
             }
             Event::Reconfigured(epoch, registries) => {
                 self.registries = Some(registries);
@@ -170,6 +180,7 @@ impl SoloPlay {
             self.state_count,
         )?);
         self.pose = None;
+        self.loaded_sent = false;
         Ok(())
     }
 

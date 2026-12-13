@@ -59,15 +59,16 @@ impl SoloEngine {
         if let Some(error) = super::missing_resources(paths.resources(), None) {
             return Err(error.into());
         }
-        let mut options = Options::from_launch(LaunchArguments {
+        let launch = LaunchArguments {
             context: ModSelectionContext {
                 game_dir: paths.private_root().to_owned(),
                 home: paths.private_root().to_owned(),
                 dev_mods: Vec::new(),
             },
             rest: vec![Argument::Switch("--headless".to_owned())],
-        })?
-        .ok_or("could not initialize embedded solo options")?;
+        };
+        let mut options = Options::from_launch(launch.clone())?
+            .ok_or("could not initialize embedded solo options")?;
         options.resources = paths.resources().to_owned();
         options.execution_role = super::execution_role::ExecutionRole::IntegratedServer;
         options.game_dir = None;
@@ -90,6 +91,9 @@ impl SoloEngine {
             .set(())
             .map_err(|_| "embedded solo initialization has already been attempted")?;
 
+        // A window-free host is still the client distribution: the integrated
+        // server and the registration API need the same process snapshot as PC.
+        crate::entry::runtime_environment::capture(&launch);
         horizon_client::logging::set_game_home(paths.private_root().to_owned());
         horizon_client::logging::set_player_dir(paths.private_root().to_owned());
         let started = Instant::now();
@@ -122,6 +126,9 @@ impl SoloEngine {
             &Progress::new(),
             &mut |_, _| {},
         )?;
+        // World generation must read the same composed tables as the registry.
+        // Keep SoloPaths on the original input so it still validates the private save.
+        options.resources = loaded.root.clone();
         let language = Arc::new(horizon_client::net::load_language(&loaded.root));
         Ok(Self {
             options,
