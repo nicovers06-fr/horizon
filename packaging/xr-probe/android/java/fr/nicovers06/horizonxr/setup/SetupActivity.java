@@ -1,11 +1,13 @@
 package fr.nicovers06.horizonxr.setup;
 
+import android.app.Dialog;
 import android.app.NativeActivity;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -18,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** First-run UI only; the Rust host owns the world and the setup worker. */
 public final class SetupActivity extends NativeActivity {
     private final AtomicInteger choice = new AtomicInteger();
-    private FrameLayout overlay;
+    private Dialog setupDialog;
     private TextView status;
     private Button start;
     private Button cancel;
@@ -28,8 +30,13 @@ public final class SetupActivity extends NativeActivity {
 
     public void horizonShowSetup() {
         runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed() || overlay != null) return;
-            overlay = new FrameLayout(this);
+            if (isFinishing() || isDestroyed() || setupDialog != null) return;
+            // NativeActivity takes its own window's surface and input queue.
+            // Use an ordinary separate window so Android can draw and route taps
+            // before the Rust renderer has a frame to show.
+            Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+            dialog.setCancelable(false);
+            FrameLayout overlay = new FrameLayout(dialog.getContext());
             overlay.setBackgroundColor(Color.rgb(17, 25, 30));
             overlay.setClickable(true);
             ScrollView scroll = new ScrollView(this);
@@ -82,8 +89,13 @@ public final class SetupActivity extends NativeActivity {
                 }
             });
             actions.addView(cancel);
-            addContentView(overlay, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dialog.setContentView(overlay);
+            setupDialog = dialog;
+            dialog.show();
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            }
             start.requestFocus();
         });
     }
@@ -95,17 +107,24 @@ public final class SetupActivity extends NativeActivity {
 
     public void horizonSetupState(int state, int percent) {
         runOnUiThread(() -> {
-            if (!isFinishing() && overlay != null) showState(state, percent);
+            if (!isFinishing() && setupDialog != null) showState(state, percent);
         });
     }
 
     public void horizonHideSetup() {
-        runOnUiThread(() -> {
-            if (overlay != null && overlay.getParent() instanceof ViewGroup) {
-                ((ViewGroup) overlay.getParent()).removeView(overlay);
-            }
-            overlay = null;
-        });
+        runOnUiThread(this::closeSetupDialog);
+    }
+
+    @Override
+    protected void onDestroy() {
+        closeSetupDialog();
+        super.onDestroy();
+    }
+
+    private void closeSetupDialog() {
+        Dialog dialog = setupDialog;
+        setupDialog = null;
+        if (dialog != null) dialog.dismiss();
     }
 
     private void showState(int state, int percent) {
