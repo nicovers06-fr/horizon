@@ -29,6 +29,11 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$root"
 args=()
 first_run="${XR_HORIZON_FIRST_RUN_PAYLOAD:-0}"
+relief="${XR_HORIZON_RELIEF:-0}"
+if [[ $relief == 1 && ( ${XR_HORIZON_MESH_PROBE:-0} != 1 || ${XR_HORIZON_LIVE_SOLO:-0} == 1 ) ]]; then
+  echo 'The Relief playtest requires XR_HORIZON_MESH_PROBE=1 and is not the first-solo build' >&2
+  exit 1
+fi
 if [[ $first_run != 0 && $first_run != 1 ]]; then
   echo 'XR_HORIZON_FIRST_RUN_PAYLOAD must be 0 or 1' >&2
   exit 1
@@ -83,6 +88,13 @@ elif [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
       -e "/<\/intent-filter>/r $root/android/AndroidManifest-preview.xml" \
       "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-mesh-debug.apk
+  if [[ $relief == 1 ]]; then
+    sed -i -e 's/fr.nicovers06.horizonxrrenderprobe/fr.nicovers06.horizonrelief/' \
+      -e 's/Horizon XR World/Horizon Relief/' -e 's/versionCode="44"/versionCode="1"/' \
+      -e 's/versionName="0.29.0"/versionName="0.1.0"/' "$manifest"
+    apk=horizon-relief-android-debug.apk
+    python3 "$root/../../tools/original-media/build.py" "$work/relief.zip"
+  fi
 elif [[ ${XR_HORIZON_CHUNK_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-chunk-probe)
   manifest="$work/AndroidManifest.xml"
@@ -130,6 +142,11 @@ with zipfile.ZipFile(work / "base.apk", "a", compression=zipfile.ZIP_STORED) as 
     apk.write(work / "libopenxr_loader.so", "lib/arm64-v8a/libopenxr_loader.so")
     apk.write(target / "aarch64-linux-android/release/libhorizon_xr_probe.so", "lib/arm64-v8a/libhorizon_xr_probe.so")
     apk.write(work / "OpenXR-Loader-LICENSE.txt", "assets/licenses/OpenXR-Loader-LICENSE.txt")
+    if (work / "relief.zip").is_file():
+        with zipfile.ZipFile(work / "relief.zip") as relief:
+            for name in relief.namelist():
+                if name.startswith("assets/relief/sounds/") and name.endswith(".ogg"):
+                    apk.writestr(name, relief.read(name))
 PY
 if [[ $first_run == 1 ]]; then
   python3 "$root/android/append-first-run-payload.py" \

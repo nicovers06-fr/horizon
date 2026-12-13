@@ -193,7 +193,18 @@ impl Arena {
             return Ok(false);
         }
         let _ = point;
-        Ok(self.edit(hit, place, head))
+        #[cfg(all(target_os = "android", horizon_relief))]
+        let sound = if place {
+            self.placement(&hit).map(|(_, block)| block)
+        } else {
+            self.voxel(hit.cell)
+        };
+        let changed = self.edit(hit, place, head);
+        #[cfg(all(target_os = "android", horizon_relief))]
+        if changed && let Some(block) = sound {
+            crate::android_relief::play(block, if place { 1 } else { 2 });
+        }
+        Ok(changed)
     }
 
     #[cfg(feature = "horizon-live-solo")]
@@ -852,6 +863,8 @@ pub(crate) struct Player {
     snap: bool,
     editing: [bool; 2],
     initialized: bool,
+    #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
+    step_distance: f32,
     #[cfg(feature = "horizon-mesh-probe")]
     foot_level: i32,
     #[cfg(feature = "horizon-mesh-probe")]
@@ -940,6 +953,8 @@ impl Player {
         let direction = horizontal(self.transform().transform_vector3(forward));
         let delta = (direction.cross(Vec3::Y) * input.x + direction * input.y) * SPEED * dt;
         let mut position = self.transform().transform_point3(eye);
+        #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
+        let before = position;
         for d in [Vec3::X * delta.x, Vec3::Z * delta.z] {
             #[cfg(feature = "horizon-mesh-probe")]
             if arena.is_preview() {
@@ -955,6 +970,17 @@ impl Player {
             if arena.clear(position + d) {
                 self.offset += d;
                 position += d;
+            }
+        }
+        #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
+        {
+            self.step_distance += before.distance(position);
+            if self.step_distance >= 0.78 {
+                self.step_distance %= 0.78;
+                let local = (position - ORIGIN).with_y(self.foot_level as f32 * BLOCK * 0.5 - 0.02);
+                if let Some(block) = arena.voxel((local / BLOCK).floor().as_ivec3().to_array()) {
+                    crate::android_relief::play(block, 0);
+                }
             }
         }
         #[cfg(feature = "horizon-mesh-probe")]

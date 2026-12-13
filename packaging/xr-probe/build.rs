@@ -3,6 +3,23 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     println!(r#"cargo:rustc-check-cfg=cfg(feature, values("horizon-live-solo"))"#);
     println!("cargo:rerun-if-changed=src/cube.wgsl");
+    println!("cargo:rustc-check-cfg=cfg(horizon_relief)");
+    println!("cargo:rerun-if-env-changed=XR_HORIZON_RELIEF");
+    if env::var("XR_HORIZON_RELIEF").as_deref() == Ok("1") {
+        let generator = "../../tools/original-media/build.py";
+        println!("cargo:rerun-if-changed={generator}");
+        let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("relief.rgba");
+        assert!(
+            std::process::Command::new("python3")
+                .args([generator, "--demo-atlas"])
+                .arg(target)
+                .status()
+                .expect("start original-media generator")
+                .success(),
+            "generate Horizon Relief atlas"
+        );
+        println!("cargo:rustc-cfg=horizon_relief");
+    }
     #[cfg(feature = "horizon-terrain-probe")]
     terrain_abi();
     let source = include_str!("src/cube.wgsl");

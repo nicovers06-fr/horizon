@@ -93,6 +93,19 @@ def png(name):
             + chunk(b"IDAT", zlib.compress(scan, 9)) + chunk(b"IEND", b""))
 
 
+def demo_atlas():
+    """RGBA layers consumed by the shared Android/VR creative test renderer."""
+    top = list(pixels("grass_block_top"))
+    side = list(pixels("grass_block_side"))
+    top = [(*tuple(v * c // 255 for c in (114, 198, 83)), a) for v, _, _, a in top]
+    side = [(*tuple(r * c // 255 for c in (124, 208, 96)), a)
+            if y // SIZE < turf_height(y % SIZE) else (r, g, b, a)
+            for y, (r, g, b, a) in enumerate(side)]
+    layers = (top, side, pixels("dirt"), pixels("stone"), pixels("oak_log"),
+              pixels("oak_log_top"), pixels("oak_planks"))
+    return bytes(c for layer in layers for pixel in layer for c in pixel)
+
+
 def impact(material, action, take):
     rand = rng(f"{material}/{action}/{take}")
     body, grit = MATERIALS[material]
@@ -156,5 +169,9 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("destination", type=Path)
     cli.add_argument("--ffmpeg", default="ffmpeg")
+    cli.add_argument("--demo-atlas", action="store_true")
     args = cli.parse_args()
-    write_pack(args.destination, args.ffmpeg)
+    if args.demo_atlas:
+        args.destination.write_bytes(demo_atlas())
+    else:
+        write_pack(args.destination, args.ffmpeg)

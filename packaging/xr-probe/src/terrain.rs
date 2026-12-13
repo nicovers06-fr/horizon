@@ -492,6 +492,12 @@ fn sprites() -> Vec<u8> {
             }
         }
     }
+    #[cfg(all(horizon_relief, feature = "horizon-mesh-probe"))]
+    {
+        const RELIEF: &[u8; 7 * 16 * 16 * 4] =
+            include_bytes!(concat!(env!("OUT_DIR"), "/relief.rgba"));
+        out[..RELIEF.len()].copy_from_slice(RELIEF);
+    }
     out
 }
 

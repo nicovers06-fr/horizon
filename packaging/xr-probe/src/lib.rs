@@ -1511,6 +1511,9 @@ impl Controls {
     }
 }
 
+#[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
+mod android_relief;
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: android_activity::AndroidApp) {
@@ -1534,6 +1537,14 @@ fn android_main(app: android_activity::AndroidApp) {
         }
     };
     trace("Android: native entry");
+    #[cfg(all(horizon_relief, feature = "horizon-mesh-probe"))]
+    let _audio = match android_relief::Session::load(&app) {
+        Ok(audio) => Some(audio),
+        Err(error) => {
+            log::warn!("Horizon Relief audio unavailable: {error:#}");
+            None
+        }
+    };
     // SAFETY: android-activity owns both handles for the duration of android_main.
     let platform = unsafe {
         xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
