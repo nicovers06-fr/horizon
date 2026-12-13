@@ -15,11 +15,14 @@ import wave
 import zipfile
 import zlib
 
+from terrain import TEXTURES as TERRAIN, terrain_pixel
+
 SIZE = 16
 RATE = 24000
 TEXTURES = (
     "stone", "cobblestone", "dirt", "grass_block_top", "grass_block_side",
     "grass_block_side_overlay", "sand", "oak_log", "oak_log_top", "oak_planks",
+    *TERRAIN,
 )
 MATERIALS = {"stone": (420, 1630), "gravel": (270, 1990), "grass": (165, 3100),
              "sand": (135, 2500), "wood": (220, 1210)}
@@ -74,12 +77,17 @@ def pixels(name):
                 radius = math.hypot((x - 7) * .94, (y - 8) * 1.07)
                 color = (159, 119, 72) if radius < 7.4 else (98, 70, 43)
                 shade = jitter + (19 if int(radius * 1.35) % 3 == 1 else 0)
-            else:  # plank courses with staggered end grain
+            elif name == "oak_planks":  # plank courses with staggered end grain
                 color, shade = (170, 127, 76), jitter // 2
                 if y % 4 == 0 or (x + 4 * (y // 4)) % 16 == 0:
                     shade -= 32
                 elif y % 4 == 1:
                     shade += 9
+            else:
+                sample = terrain_pixel(name, x, y, jitter)
+                if sample is None:
+                    raise ValueError(f"No Relief pattern for {name}")
+                color, shade = sample
             yield (*rgb(color, shade), opacity)
 
 

@@ -224,16 +224,14 @@ mod tests {
     }
 
     fn fixture() -> (Fixture, BTreeMap<String, Vec<u8>>) {
-        let paths = Fixture(
-            std::env::temp_dir().join(format!(
+        let paths = Fixture(std::env::temp_dir().join(format!(
                 "horizon-payload-{}-{}",
                 std::process::id(),
                 SystemTime::now()
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
-            )),
-        );
+            )));
         fs::create_dir_all(paths.0.join("lib")).unwrap();
         for name in ["libhorizon_java.so", "libjava.so", "libjvm.so"] {
             fs::write(paths.0.join("lib").join(name), "native").unwrap();

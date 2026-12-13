@@ -2,6 +2,7 @@
 """Build once in a clean directory and verify every resource by decoding it."""
 from io import BytesIO
 from pathlib import Path
+import hashlib
 import json
 import struct
 import subprocess
@@ -19,6 +20,9 @@ with tempfile.TemporaryDirectory() as work:
     bindings = (built_in / "textures.rs").read_text()
     assert len(demo_atlas()) == 7 * SIZE * SIZE * 4
     assert len(list(built_in.glob("*.png"))) == len(TEXTURES)
+    assert len(set(TEXTURES)) == len(TEXTURES)
+    assert {"gravel", "diamond_ore", "deepslate_gold_ore", "dark_oak_log_top", "birch_planks"} <= set(TEXTURES)
+    fingerprints = set()
     with zipfile.ZipFile(path) as archive:
         assert archive.testzip() is None
         events = json.loads(archive.read("assets/minecraft/sounds.json"))
@@ -26,10 +30,12 @@ with tempfile.TemporaryDirectory() as work:
         for texture in TEXTURES:
             png = archive.read(f"assets/minecraft/textures/block/{texture}.png")
             assert (built_in / f"{texture}.png").read_bytes() == png
+            fingerprints.add(hashlib.sha256(png).digest())
             assert f'include_bytes!("{texture}.png")' in bindings
             assert struct.unpack_from(">IIBB", png, 16) == (SIZE, SIZE, 8, 6)
             subprocess.run(["ffmpeg", "-v", "error", "-f", "image2pipe", "-vcodec", "png",
                             "-i", "pipe:0", "-f", "null", "-"], input=png, check=True)
+        assert len(fingerprints) == len(TEXTURES), "distinct surfaces must not share a placeholder"
         for event, sounds in events.items():
             assert sounds["replace"] is True and len(sounds["sounds"]) == 3
             for name in sounds["sounds"]:

@@ -15,6 +15,7 @@ fn main() {
     if env::var("XR_HORIZON_RELIEF").as_deref() == Ok("1") {
         let generator = "../../tools/original-media/build.py";
         println!("cargo:rerun-if-changed={generator}");
+        println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("relief.rgba");
         assert!(
             std::process::Command::new("python3")
@@ -30,6 +31,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_HORIZON_LIVE_SOLO").is_some() {
         let generator = "../../tools/original-media/build.py";
         println!("cargo:rerun-if-changed={generator}");
+        println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("solo-relief");
         assert!(
             std::process::Command::new("python3")
