@@ -38,3 +38,15 @@ ARM64 image, and the `qemu-aarch64` executable. It replays the Android launcher'
 flat native-library layout, using the same Java class and configuration bytes.
 Success here does not validate installation, Android sandbox behavior or
 strict 16 KiB operation on a physical device.
+
+
+### Reuse the reviewed runtime layout
+
+`bash tools/android-jdk-smoke/stage-jvm.sh JDK NEW_DIRECTORY` stages a reviewed
+Bionic JDK or jlink image without signing anything. The packager must verify
+the candidate checksum and retain the runtime's corresponding source, patches
+and license notices. Native ELF files belong only in the APK's
+`lib/arm64-v8a/`; `assets/` contains configuration, module data, license
+notices and empty link markers. The diagnostic builder uses this exact layout.
+Staging does not acquire or package any Minecraft files and does not enable
+account sign-in or first-run preparation in the game.

@@ -13,24 +13,8 @@ mkdir -p "$out"; out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 pkg="$work/pkg"
-mkdir -p "$work/app" "$work/dex" "$pkg/lib/arm64-v8a" "$pkg/assets"/{runtime,security,links}
-python3 "$here/../android-export-probe/check-runtime.py" "$rt"
-readelf -Wl "$rt/bin/java" > "$work/java-elf.txt"
-grep -q 'Requesting program interpreter: /system/bin/linker64' "$work/java-elf.txt"
-awk '$1=="LOAD" {n++; if ($NF!="0x4000") bad=1} END {exit(!n || bad)}' "$work/java-elf.txt"
-libs="$pkg/lib/arm64-v8a"
-cp "$rt/bin/java" "$libs/libhorizon_java.so"
-shopt -s nullglob
-for native in "$rt"/lib/*.so "$rt"/lib/server/libjvm.so; do
-  name=${native##*/}
-  cp "$native" "$libs/$name"
-  : > "$pkg/assets/links/$name"
-done
-cp "$rt"/lib/{modules,jvm.cfg,tzdb.dat} "$pkg/assets/runtime/"
-cp "$rt"/lib/security/{cacerts,blocked.certs,public_suffix_list.dat} "$pkg/assets/security/"
-test -s "$rt/conf/security/java.security"
-cp -RL "$rt/conf" "$pkg/assets/conf"
-cp -R "$rt/legal" "$pkg/assets/openjdk-legal"
+mkdir -p "$work/app" "$work/dex"
+bash "$here/stage-jvm.sh" "$rt" "$pkg"
 "$java/bin/javac" --release 25 -d "$pkg/assets" "$here/RuntimeSmoke.java"
 "$java/bin/java" -Djava.awt.headless=true -cp "$pkg/assets" RuntimeSmoke "$java" | grep -Fx HORIZON_JAVA_25_ZIP_PNG_OK
 "$java/bin/javac" --release 11 -classpath "$platform" -d "$work/app" "$here/JvmSmokeActivity.java"
