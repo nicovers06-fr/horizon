@@ -29,3 +29,12 @@ Install alongside Horizon, open **Diagnostic Java Horizon**, then tap
 **Tester Java 25**. Record the displayed result; no ADB is required.
 Keep the corresponding OpenJDK source, applied patch, licenses and build scripts
 with any distributed APK, together with the local diagnostic sources.
+
+## Host loader replay (optional)
+
+On Linux, point `bash tools/android-jdk-smoke/check-bionic-user.sh` to the final
+verified diagnostic APK, a sysroot extracted from a verified official Android
+ARM64 image, and the `qemu-aarch64` executable. It replays the Android launcher's
+flat native-library layout, using the same Java class and configuration bytes.
+Success here does not validate installation, Android sandbox behavior or
+strict 16 KiB operation on a physical device.

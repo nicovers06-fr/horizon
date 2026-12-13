@@ -28,6 +28,8 @@ for native in "$rt"/lib/*.so "$rt"/lib/server/libjvm.so; do
 done
 cp "$rt"/lib/{modules,jvm.cfg,tzdb.dat} "$pkg/assets/runtime/"
 cp "$rt"/lib/security/{cacerts,blocked.certs,public_suffix_list.dat} "$pkg/assets/security/"
+test -s "$rt/conf/security/java.security"
+cp -RL "$rt/conf" "$pkg/assets/conf"
 cp -R "$rt/legal" "$pkg/assets/openjdk-legal"
 "$java/bin/javac" --release 25 -d "$pkg/assets" "$here/RuntimeSmoke.java"
 "$java/bin/java" -Djava.awt.headless=true -cp "$pkg/assets" RuntimeSmoke "$java" | grep -Fx HORIZON_JAVA_25_ZIP_PNG_OK

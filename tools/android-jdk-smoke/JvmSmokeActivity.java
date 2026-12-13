@@ -75,6 +75,7 @@ public final class JvmSmokeActivity extends Activity {
             for (String file : getAssets().list("security")) {
                 copyAsset("security/" + file, scratch.resolve("lib/security").resolve(file));
             }
+            copyAssetTree("conf", scratch.resolve("conf"));
             copyAsset("RuntimeSmoke.class", scratch.resolve("RuntimeSmoke.class"));
             Files.createDirectories(scratch.resolve("lib/server"));
             for (String name : getAssets().list("links")) {
@@ -108,9 +109,11 @@ public final class JvmSmokeActivity extends Activity {
                 return "OK : Java 25 a recréé l’image PNG depuis le ZIP.";
             }
             String lower = output.toLowerCase(Locale.ROOT);
-            String step = lower.contains("linker") || lower.contains("cannot link")
-                    ? "chargeur Android" : lower.contains("libjvm") ? "bibliothèque Java"
-                    : lower.contains("modules") || lower.contains("java.home") ? "image Java"
+            String step = lower.contains("cannot link executable") || lower.contains("dlopen failed")
+                    ? "chargeur Android" : lower.contains("libjvm") && lower.contains("error")
+                    ? "bibliothèque Java" : lower.contains("boot class path")
+                    || lower.contains("modules") || lower.contains("java.home")
+                    || lower.contains("java.security") ? "image Java"
                     : lower.contains("could not find") ? "classe de test" : "démarrage ou test Java";
             // The child runs only fixed, offline test inputs. Strip private installation
             // paths but keep the Bionic library and symbol names needed for diagnosis.
@@ -129,6 +132,17 @@ public final class JvmSmokeActivity extends Activity {
                 files.sorted(Collections.reverseOrder()).forEach(path -> {
                     try { Files.deleteIfExists(path); } catch (IOException ignored) {}
                 });
+            }
+        }
+    }
+
+    private void copyAssetTree(String name, Path to) throws IOException {
+        String[] entries = getAssets().list(name);
+        if (entries.length == 0) {
+            copyAsset(name, to);
+        } else {
+            for (String entry : entries) {
+                copyAssetTree(name + "/" + entry, to.resolve(entry));
             }
         }
     }
