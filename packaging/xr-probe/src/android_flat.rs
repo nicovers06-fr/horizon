@@ -120,11 +120,13 @@ pub(crate) fn run(
     lifecycle: LaunchLifecycle,
     save: Option<std::path::PathBuf>,
     preview: Option<crate::LaunchPreview>,
+    mut trace: impl FnMut(&'static str),
 ) -> Result<()> {
     let mut scene = Arena::default();
     if let Some(path) = preview {
         if path.is_live() {
-            path.load(&mut scene)?;
+            path.load_traced(&mut scene, &mut trace)
+                .context("SOLO01: cannot load the local scene")?;
         } else if let Err(error) = path.load(&mut scene) {
             log::warn!("Horizon Android preview rejected: {error:#}");
         }
@@ -349,9 +351,13 @@ pub(crate) fn run(
         let mut dirty = switched;
         #[cfg(feature = "horizon-live-solo")]
         {
-            let (changed, spawn) = scene.update_live()?;
+            let (changed, spawn) = scene.update_live().map_err(|error| {
+                trace("Solo: local server did not enter the world");
+                error.context("SOLO01: cannot enter the local world")
+            })?;
             dirty |= changed;
             if let Some(spawn) = spawn {
+                trace("Solo: local player ready");
                 player.align_live(Vec3::ZERO, Vec3::NEG_Z, spawn);
             }
         }

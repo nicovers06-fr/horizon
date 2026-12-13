@@ -267,11 +267,19 @@ fn unlock(file: &fs::File) -> std::io::Result<()> {
     file.unlock()?;
     Ok(ofd?)
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
+fn try_lock(file: &fs::File) -> std::result::Result<(), fs::TryLockError> {
+    crate::android_flock::exclusive(file)
+}
+#[cfg(target_os = "android")]
+fn unlock(file: &fs::File) -> std::io::Result<()> {
+    crate::android_flock::unlock(file)
+}
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn try_lock(file: &fs::File) -> std::result::Result<(), fs::TryLockError> {
     file.try_lock()
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn unlock(file: &fs::File) -> std::io::Result<()> {
     file.unlock()
 }
@@ -284,8 +292,15 @@ impl SessionLock {
             .create(true)
             .truncate(false)
             .open(world.join("session.lock"))?;
-        try_lock(&file)
-            .map_err(|_| format!("{} is already open in another instance", world.display()))?;
+        match try_lock(&file) {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(
+                    format!("{} is already open in another instance", world.display()).into(),
+                );
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
         file.set_len(0)?;
         file.write_all(&[0x26, 0x03])?;
         file.flush()?;

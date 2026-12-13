@@ -66,6 +66,10 @@ pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
 
+/// A worker sized and checked using the same policy as the desktop game.
+#[doc(hidden)]
+pub use horizon_guest_stack::spawn as spawn_solo_worker;
+
 pub use horizon_client::assets::RenderAssets;
 pub use horizon_client::game::embedded_solo::{SoloEngine, SoloSession};
 pub use horizon_client::game::solo_play::{SoloHit, SoloPlay, SoloPose, SoloReplica};

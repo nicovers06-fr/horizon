@@ -31,12 +31,16 @@ fn engine_error(e: Box<dyn std::error::Error>) -> anyhow::Error {
 }
 
 impl LiveScene {
-    pub(crate) fn new(paths: SoloPaths) -> Result<Self> {
+    pub(crate) fn new(paths: SoloPaths, mut stage: impl FnMut(&'static str)) -> Result<Self> {
+        stage("Solo: initialize game data");
         let engine =
             prepare_embedded_solo_with_default_art(paths, TEXTURES).map_err(engine_error)?;
         let registry = engine.block_registry();
+        stage("Solo: bake block models and atlas");
         let render = Arc::new(engine.load_block_render_assets().map_err(engine_error)?);
+        stage("Solo: start local server");
         let play = engine.open_play("HorizonXR").map_err(engine_error)?;
+        stage("Solo: scene initialized");
         Ok(Self {
             play,
             registry,
@@ -176,6 +180,84 @@ impl LiveScene {
         }
         .map_err(engine_error)?;
         Ok(())
+    }
+}
+
+/// NativeActivity starts on a default Rust thread, too small for the desktop
+/// engine's startup policy. Keep Android/Vulkan handles on the calling thread.
+#[cfg(target_os = "android")]
+pub(crate) fn load_on_worker(
+    paths: SoloPaths,
+    mut trace: impl FnMut(&'static str),
+) -> Result<LiveScene> {
+    on_engine_worker(move |stage| LiveScene::new(paths, stage), &mut trace)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn on_engine_worker<T: Send + 'static>(
+    init: impl FnOnce(&mut dyn FnMut(&'static str)) -> Result<T> + Send + 'static,
+    trace: &mut dyn FnMut(&'static str),
+) -> Result<T> {
+    trace("Solo: start engine worker");
+    let (progress_tx, progress_rx) = std::sync::mpsc::sync_channel(0);
+    let (recorded_tx, recorded_rx) = std::sync::mpsc::sync_channel(0);
+    let worker = horizon_game::spawn_solo_worker("Horizon Solo bootstrap".into(), move || {
+        init(&mut |stage| {
+            // The on-device marker must be on disk before entering a stage
+            // that could terminate the whole process.
+            if progress_tx.send(stage).is_ok() {
+                let _ = recorded_rx.recv();
+            }
+        })
+    })
+    .context("start guest-sized Solo thread")?;
+    for stage in progress_rx {
+        trace(stage);
+        let _ = recorded_tx.send(());
+    }
+    match worker.join() {
+        Ok(Ok(scene)) => Ok(scene),
+        Ok(Err(error)) => Err(error),
+        Err(_) => {
+            trace("Solo: engine worker panicked");
+            anyhow::bail!("Solo engine worker panicked")
+        }
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn engine_bootstrap_runs_off_the_frontend_thread_and_reports_progress() {
+        let caller = std::thread::current().id();
+        let mut steps = Vec::new();
+        let value = on_engine_worker(
+            move |stage| {
+                assert_ne!(std::thread::current().id(), caller);
+                stage("Solo: test initializing");
+                Ok(42)
+            },
+            &mut |stage| steps.push(stage),
+        )
+        .unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(
+            steps,
+            ["Solo: start engine worker", "Solo: test initializing"]
+        );
+    }
+
+    #[test]
+    fn engine_bootstrap_turns_a_worker_panic_into_a_reportable_failure() {
+        let mut steps = Vec::new();
+        assert!(
+            on_engine_worker::<()>(|_| panic!("synthetic startup fault"), &mut |stage| steps
+                .push(stage),)
+            .is_err()
+        );
+        assert_eq!(steps.last(), Some(&"Solo: engine worker panicked"));
     }
 }
 

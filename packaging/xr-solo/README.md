@@ -9,9 +9,9 @@ On Android this build selects the phone or headset renderer as usual, then
 starts Horizon's in-process solo server for the privately staged
 `horizon-solo/saves/fixture`. A genuinely absent save is created on
 first launch. A prepared `horizon-solo/resources` for the same game
-version is still required. It does not download
-game data or package Mojang resources. An absent input stops the standalone
-launch instead of selecting the demo.
+version is still required. Builds without the optional first-run kit do not
+acquire that input. No build packages Mojang resources. An absent input stops
+the standalone launch instead of selecting the demo.
 
 ### Import a private developer fixture on Android
 
@@ -99,6 +99,16 @@ the actual game host and both render paths remain Rust. The first-run build
 needs a host JDK (`javac`) and Android build tools (`d8`) in addition to the
 signed runtime and exporter inputs. No downloaded game data is put back into
 the APK. Phone and headset startup must be verified separately on hardware.
+
+On Android, the real Solo scene initializes on the same guest-sized stack
+policy as the desktop engine, not on the default NativeActivity stack.
+The local world and composed resource cache take native file locks; the update
+does not remove an existing slot. If an earlier failed startup left exactly one
+zero-byte `session.lock` and no other entries in `saves/fixture`, the app uses
+`saves/fixture-android-recovery` without modifying the original directory.
+An existing save or any other incomplete contents are never redirected.
+Diagnostic builds record separate native stages for registry initialization,
+atlas baking and local server launch for both renderers.
 
 The branch-only **XR Solo first-run APK assembly** job builds an aligned,
 unsigned APK for a separate signing step. Do not try to install the unsigned

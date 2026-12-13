@@ -255,6 +255,8 @@ pub(crate) fn solo_bundle_fault(app: &AndroidApp) {
 
 pub(crate) fn xr_launch_fault(app: &AndroidApp, code: &'static str) {
     toast(app, move |french| match (french, code) {
+        (true, "SOLO01") => "SOLO01 · Le monde local ne démarre pas",
+        (false, "SOLO01") => "SOLO01 · The local world did not start",
         (true, "XR00") => "XR00 · L’activité VR ne répond pas",
         (true, "XR01") => "XR01 · La session OpenXR ne démarre pas",
         (true, "XR02") => "XR02 · Le casque n’affiche pas la scène",

@@ -156,11 +156,23 @@ impl LaunchPreview {
     }
 
     pub(crate) fn load(self, scene: &mut world::Arena) -> Result<bool> {
+        self.load_traced(scene, |_| {})
+    }
+
+    pub(crate) fn load_traced(
+        self,
+        scene: &mut world::Arena,
+        _trace: impl FnMut(&'static str),
+    ) -> Result<bool> {
         match self {
             Self::ReadOnly(path) => scene.load_preview(&path),
             #[cfg(feature = "horizon-live-solo")]
             Self::Solo(paths) => {
-                scene.live = Some(live_solo::LiveScene::new(paths)?);
+                #[cfg(target_os = "android")]
+                let live = live_solo::load_on_worker(paths, _trace)?;
+                #[cfg(not(target_os = "android"))]
+                let live = live_solo::LiveScene::new(paths, _trace)?;
+                scene.live = Some(live);
                 Ok(true)
             }
             Self::Editable(path) => {
@@ -383,7 +395,8 @@ fn run_traced(
     #[cfg(feature = "horizon-mesh-probe")]
     let (save, preview_fault) = match preview {
         Some(map) if map.is_live() => {
-            map.load(&mut arena)?;
+            map.load_traced(&mut arena, &mut trace)
+                .context("SOLO01: cannot load the local scene")?;
             (None, false)
         }
         Some(map) => match map.load(&mut arena) {
@@ -748,8 +761,12 @@ fn run_traced(
                 };
                 #[cfg(feature = "horizon-live-solo")]
                 {
-                    let (dirty, spawn) = arena.update_live()?;
+                    let (dirty, spawn) = arena.update_live().map_err(|error| {
+                        trace("Solo: local server did not enter the world");
+                        error.context("SOLO01: cannot enter the local world")
+                    })?;
                     if let Some(spawn) = spawn {
+                        trace("Solo: local player ready");
                         player.align_live(midpoint, forward, spawn);
                     }
                     if dirty {
@@ -1530,6 +1547,12 @@ mod first_run_payload;
 ))]
 mod first_run_worker;
 
+#[cfg(all(
+    feature = "horizon-live-solo",
+    any(target_os = "android", all(target_os = "linux", test))
+))]
+mod solo_android_slot;
+
 #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
 mod android_relief;
 
@@ -1618,7 +1641,8 @@ fn android_main(app: android_activity::AndroidApp) {
                     return android_first_run::prepare(&app, &root, &mut lifecycle);
                 }
                 trace("Solo: open existing private world");
-                horizon_game::SoloPaths::first_world(&slot.join("resources"), &slot, "fixture")
+                let folder = solo_android_slot::folder(&slot)?;
+                horizon_game::SoloPaths::first_world(&slot.join("resources"), &slot, folder)
                     .map(Some)
                     .context("prepared solo resources required; existing saves must be readable")
             });
@@ -1684,8 +1708,11 @@ fn android_main(app: android_activity::AndroidApp) {
     match android_flat::is_headset(&app) {
         Ok(false) => {
             trace("Android: selected phone renderer");
-            if let Err(error) = android_flat::run(&app, lifecycle, save, preview) {
+            if let Err(error) = android_flat::run(&app, lifecycle, save, preview, &mut trace) {
                 log::error!("Horizon Android 3D: {error:#}");
+                if error.to_string().starts_with("SOLO01:") {
+                    android_preview::xr_launch_fault(&app, "SOLO01");
+                }
                 android_flat::finish(&app);
             }
             return;
@@ -1767,6 +1794,7 @@ fn android_main(app: android_activity::AndroidApp) {
                 Some("XR01") => "XR01",
                 Some("XR02") => "XR02",
                 Some("XR03") => "XR03",
+                Some("SOLO01") => "SOLO01",
                 _ => "XR04",
             };
             android_preview::xr_launch_fault(&app, code);

@@ -57,6 +57,25 @@ fn is_current(file: &fs::File, name: &Path) -> bool {
     matches!((held, named), (Ok(held), Ok(named)) if held == named)
 }
 
+// Keep cache locking and world locking consistent on Android. On the other
+// platforms these delegate to the existing std locking primitives.
+#[cfg(target_os = "android")]
+use crate::android_flock::{
+    exclusive as try_file_lock, shared as lock_file_shared, unlock as unlock_file,
+};
+#[cfg(not(target_os = "android"))]
+fn try_file_lock(file: &fs::File) -> std::result::Result<(), fs::TryLockError> {
+    file.try_lock()
+}
+#[cfg(not(target_os = "android"))]
+fn lock_file_shared(file: &fs::File) -> std::io::Result<()> {
+    file.lock_shared()
+}
+#[cfg(not(target_os = "android"))]
+fn unlock_file(file: &fs::File) -> std::io::Result<()> {
+    file.unlock()
+}
+
 /// A shared hold on a root's lock file; `None` leaves only the in-process pin.
 fn lock_shared(root: &Path) -> Option<fs::File> {
     lock_shared_from(root, None)
@@ -84,7 +103,7 @@ fn lock_shared_from(root: &Path, mut opened: Option<fs::File>) -> Option<fs::Fil
         match file {
             Ok(file) => {
                 // Blocks only while a prune holds it exclusively.
-                if let Err(e) = file.lock_shared() {
+                if let Err(e) = lock_file_shared(&file) {
                     failed(e);
                     return None;
                 }
@@ -99,8 +118,8 @@ fn lock_shared_from(root: &Path, mut opened: Option<fs::File>) -> Option<fs::Fil
                 // Marked: its root was retired, so whatever now has the root's name was built
                 // after, and the caller examines it as any other. Clear the mark under the
                 // exclusive lock, only if the file is still the one at the name, then hold again.
-                let _ = file.unlock();
-                match file.try_lock() {
+                let _ = unlock_file(&file);
+                match try_file_lock(&file) {
                     Ok(()) if is_current(&file, &lock) => {
                         let _ = file.set_len(0);
                     }
@@ -135,7 +154,7 @@ enum Exclusive {
 fn lock_exclusive(root: &Path) -> std::io::Result<Exclusive> {
     let lock = lock_path(root);
     let file = open_lock_file(&lock)?;
-    match file.try_lock() {
+    match try_file_lock(&file) {
         // Another prune may have unlinked it first: then the name is not this file's.
         Ok(()) if is_current(&file, &lock) => Ok(Exclusive::Free(file)),
         Ok(()) | Err(fs::TryLockError::WouldBlock) => Ok(Exclusive::Held),
@@ -532,7 +551,7 @@ mod tests {
         }
         let hold = |root: &Path| {
             let file = fs::File::create(lock_path(root)).unwrap();
-            file.lock_shared().unwrap();
+            lock_file_shared(&file).unwrap();
             file
         };
         let holds = [hold(&stale), hold(&surplus)];
