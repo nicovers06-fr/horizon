@@ -3572,6 +3572,17 @@ pub fn resolved_resources(
     mods: &[ContentMod],
     cache: PathBuf,
 ) -> Result<horizon_assets::resource_source::ResourceRoot> {
+    resolved_resources_with_default_art(base, prepared, jar_store, mods, cache, BTreeMap::new())
+}
+
+pub(crate) fn resolved_resources_with_default_art(
+    base: &Path,
+    prepared: PathBuf,
+    jar_store: &Path,
+    mods: &[ContentMod],
+    cache: PathBuf,
+    default_art: BTreeMap<String, horizon_assets::resource_source::Resource>,
+) -> Result<horizon_assets::resource_source::ResourceRoot> {
     use horizon_assets::resource_source::{Resource, ResourceRoot, ResourceSource};
     let base_source = ResourceSource::directory(base.to_path_buf());
     let loaded = load_layers(jar_store, mods)?;
@@ -3597,7 +3608,19 @@ pub fn resolved_resources(
             }
         }
     }
-    let mut assets_base = base_source.clone();
+    // Bundled host art replaces the vanilla base, not selected packages.
+    // Keep it out of the prepared data and apply package filters above it.
+    let mut assets_base = if default_art.is_empty() {
+        base_source.clone()
+    } else {
+        let mut files: BTreeMap<_, _> = base_source
+            .list("")
+            .into_iter()
+            .map(|name| (name.clone(), Resource::file(base_source.clone(), name)))
+            .collect();
+        files.extend(default_art);
+        ResourceSource::indexed(files)
+    };
     if prepared != base {
         // Held before the first read: a prune in another game can't retire it meanwhile.
         let generated_source = root_lifetime::retained_source(&prepared);
@@ -3616,11 +3639,11 @@ pub fn resolved_resources(
             }
         }
         if !generated_assets.is_empty() {
-            let mut files = base_source
+            let mut files = assets_base
                 .list("")
                 .into_iter()
                 .map(|name| {
-                    let resource = Resource::file(base_source.clone(), name.clone());
+                    let resource = Resource::file(assets_base.clone(), name.clone());
                     (name, resource)
                 })
                 .collect::<BTreeMap<_, _>>();

@@ -72,8 +72,11 @@ pub(super) struct CodeSwitches {
     applied: std::sync::atomic::AtomicBool,
 }
 
+type DefaultArt = std::collections::BTreeMap<String, horizon_assets::resource_source::Resource>;
+
 #[derive(Clone, Default)]
 pub(super) struct ModsState {
+    pub(super) default_art: Option<Arc<DefaultArt>>,
     pub(super) active_condition_root: Option<Arc<horizon_client::mod_content::RootHold>>,
     pub(super) load_condition_candidate: Option<horizon_world::conditions::LoadConditions>,
     /// Flags under which the currently installed content root was prepared.
@@ -971,8 +974,14 @@ fn content_overlay_at(
     let prepared = super::load_conditions::content_root_with_conditions(
         root, jar_store, &mods, cache, &inventory, sources,
     )?;
-    let root =
-        mod_content::resolved_resources(root, prepared, jar_store, &mods, cache.to_path_buf())?;
+    let root = mod_content::resolved_resources_with_default_art(
+        root,
+        prepared,
+        jar_store,
+        &mods,
+        cache.to_path_buf(),
+        sources.default_art.as_deref().cloned().unwrap_or_default(),
+    )?;
     let _ = sources.content_base.set(original_base);
     *sources.load_notices.lock().unwrap() = resolved.warnings;
     Ok(ContentOverlay {

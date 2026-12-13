@@ -79,6 +79,20 @@ pub fn prepare_embedded_solo(paths: SoloPaths) -> Result<SoloEngine, Box<dyn std
         paths,
         horizon_mod_host::install_embedded_solo_platform,
         false,
+        &[],
+    )
+}
+
+#[doc(hidden)]
+pub fn prepare_embedded_solo_with_default_art(
+    paths: SoloPaths,
+    textures: &[(&str, &[u8])],
+) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        false,
+        textures,
     )
 }
 
@@ -94,5 +108,6 @@ pub fn prepare_embedded_solo_with_data_mods(
         paths,
         horizon_mod_host::install_embedded_solo_platform,
         true,
+        &[],
     )
 }

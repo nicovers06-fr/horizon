@@ -7,7 +7,9 @@ include!(concat!(env!("OUT_DIR"), "/solo-relief/textures.rs"));
 use anyhow::{Context, Result};
 use coords::{absolute_block, hit_point, local_index};
 use glam::Vec3;
-use horizon_game::{RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose, prepare_embedded_solo};
+use horizon_game::{
+    RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose, prepare_embedded_solo_with_default_art,
+};
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,13 +32,10 @@ fn engine_error(e: Box<dyn std::error::Error>) -> anyhow::Error {
 
 impl LiveScene {
     pub(crate) fn new(paths: SoloPaths) -> Result<Self> {
-        let engine = prepare_embedded_solo(paths).map_err(engine_error)?;
+        let engine =
+            prepare_embedded_solo_with_default_art(paths, TEXTURES).map_err(engine_error)?;
         let registry = engine.block_registry();
-        let render = Arc::new(
-            engine
-                .load_block_render_assets_with_textures(TEXTURES)
-                .map_err(engine_error)?,
-        );
+        let render = Arc::new(engine.load_block_render_assets().map_err(engine_error)?);
         let play = engine.open_play("HorizonXR").map_err(engine_error)?;
         Ok(Self {
             play,

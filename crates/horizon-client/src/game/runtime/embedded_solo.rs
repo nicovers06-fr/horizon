@@ -47,6 +47,36 @@ pub struct SoloSession {
     _lease: SessionLease,
 }
 
+fn checked_textures(
+    authored: &[(&str, &[u8])],
+) -> Result<std::collections::BTreeMap<String, Resource>> {
+    let mut files = std::collections::BTreeMap::new();
+    for &(name, png) in authored {
+        let Some(_) = name
+            .strip_prefix("assets/minecraft/textures/block/")
+            .and_then(|path| path.strip_suffix(".png"))
+            .filter(|stem| {
+                !stem.is_empty()
+                    && stem.len() <= 128
+                    && stem
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            })
+        else {
+            return Err("invalid bundled block texture path".into());
+        };
+        if png.len() > 1024 * 1024
+            || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+            || files
+                .insert(name.to_owned(), Resource::bytes(png.to_vec()))
+                .is_some()
+        {
+            return Err("invalid or duplicate bundled block texture".into());
+        }
+    }
+    Ok(files)
+}
+
 impl SoloEngine {
     /// This is a standalone host entry point, not for use alongside a running
     /// desktop client. No launcher, session file, network listener or cwd change.
@@ -56,7 +86,9 @@ impl SoloEngine {
         paths: SoloPaths,
         install_platform: impl FnOnce() -> Result<()>,
         use_data_only_mods: bool,
+        default_art: &[(&str, &[u8])],
     ) -> Result<Self> {
+        let default_art = checked_textures(default_art)?;
         if let Some(error) = super::missing_resources(paths.resources(), None) {
             return Err(error.into());
         }
@@ -82,6 +114,9 @@ impl SoloEngine {
             // The private integrated server belongs to a client installation.
             // Keep client asset dependencies for an eventual shared renderer.
             options.mods.jar_side = options.mods.installation_side;
+        }
+        if !default_art.is_empty() {
+            options.mods.default_art = Some(Arc::new(default_art));
         }
         options.solo_paths = Some(Arc::new(paths));
         let paths = options.solo_paths.as_deref().unwrap();
@@ -153,45 +188,6 @@ impl SoloEngine {
     /// retain the result; headless callers do not allocate a graphical atlas.
     pub fn load_block_render_assets(&self) -> Result<RenderAssets> {
         self.pack.assets.reload(&self.render_root)
-    }
-
-    /// Bake the host's bundled block art using the same atlas and model
-    /// pipeline as the desktop client, without touching registry/wire IDs
-    /// or rewriting files in the staged input.
-    pub fn load_block_render_assets_with_textures(
-        &self,
-        authored: &[(&str, &[u8])],
-    ) -> Result<RenderAssets> {
-        let mut files = std::collections::BTreeMap::new();
-        for &(name, png) in authored {
-            let Some(_) = name
-                .strip_prefix("assets/minecraft/textures/block/")
-                .and_then(|path| path.strip_suffix(".png"))
-                .filter(|stem| {
-                    !stem.is_empty()
-                        && stem.len() <= 128
-                        && stem
-                            .bytes()
-                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-                })
-            else {
-                return Err("invalid bundled block texture path".into());
-            };
-            if png.len() > 1024 * 1024
-                || !png.starts_with(b"\x89PNG\r\n\x1a\n")
-                || files
-                    .insert(name.to_owned(), Resource::bytes(png.to_vec()))
-                    .is_some()
-            {
-                return Err("invalid or duplicate bundled block texture".into());
-            }
-        }
-        let extras = self.render_root.runtime_block_sprites().to_vec();
-        let root = self
-            .render_root
-            .clone()
-            .with_runtime_textures(files, extras);
-        self.pack.assets.reload(&root)
     }
 
     /// Start the same integrated worker the desktop window uses. Creating

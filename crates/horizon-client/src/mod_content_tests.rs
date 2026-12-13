@@ -4672,3 +4672,55 @@ fn resource_root_fixture(
 
 #[path = "mod_content_load_conditions_tests.rs"]
 mod registered_conditions_tests;
+
+#[test]
+fn solo_default_art_yields_to_selected_pack_without_losing_mod_data() {
+    use horizon_assets::resource_source::Resource;
+    let scratch = tempfile::tempdir().unwrap();
+    let base = scratch.path().join("prepared");
+    let stone = "assets/minecraft/textures/block/stone.png";
+    let sand = "assets/minecraft/textures/block/sand.png";
+    let ore = "assets/relieftest/textures/block/ore.png";
+    let data = "data/minecraft/worldgen/biome/plains.json";
+    let write = |root: &Path, name: &str, body: &[u8]| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    };
+    write(&base, stone, b"old stone");
+    write(&base, data, b"unchanged data");
+    let toml = manifest("relieftest", "");
+    let content = folder_mod(
+        &scratch.path().join("mod"),
+        &[("horizon-mod.toml", &toml), (ore, "mod ore")],
+    );
+    let root = resolved_resources_with_default_art(
+        &base,
+        base.clone(),
+        &scratch.path().join("jars"),
+        &[content],
+        scratch.path().join("cache"),
+        BTreeMap::from([
+            (stone.into(), Resource::bytes(b"relief stone".to_vec())),
+            (sand.into(), Resource::bytes(b"relief sand".to_vec())),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(root.source().read(stone).unwrap(), b"relief stone");
+    assert_eq!(root.data().read(data).unwrap(), b"unchanged data");
+    assert_eq!(fs::read(base.join(stone)).unwrap(), b"old stone");
+    let pack_dir = scratch.path().join("packs");
+    let selected = pack_dir.join("choose-me");
+    write(
+        &selected,
+        "pack.mcmeta",
+        br#"{"pack":{"description":"selected","min_format":[97,1],"max_format":[97,1]}}"#,
+    );
+    write(&selected, stone, b"selected stone");
+    let packs = crate::packs::discover(&base, &pack_dir);
+    assert_eq!(packs.len(), 1);
+    let composed = crate::packs::resources(root.source().clone(), &packs).unwrap();
+    assert_eq!(composed.read(stone).unwrap(), b"selected stone");
+    assert_eq!(composed.read(sand).unwrap(), b"relief sand");
+    assert_eq!(composed.read(ore).unwrap(), b"mod ore");
+}
