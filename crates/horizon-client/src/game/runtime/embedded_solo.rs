@@ -29,6 +29,7 @@ pub struct SoloEngine {
     render_root: ResourceRoot,
     settings: Settings,
     active: Arc<AtomicBool>,
+    first_world_started: AtomicBool,
     language: Arc<Language>,
 }
 
@@ -137,6 +138,7 @@ impl SoloEngine {
             render_root: root,
             settings,
             active: Arc::new(AtomicBool::new(false)),
+            first_world_started: AtomicBool::new(false),
             language,
         })
     }
@@ -153,8 +155,9 @@ impl SoloEngine {
         self.pack.assets.reload(&self.render_root)
     }
 
-    /// Start the same integrated worker the desktop window uses. No world is
-    /// generated in place of a missing copy. Use the same offline name when
+    /// Start the same integrated worker the desktop window uses. Creating
+    /// instead of opening is only allowed once in an explicitly new slot.
+    /// Use the same offline name when
     /// reopening so that the server restores the same player's state.
     pub fn open(&self, player: &str) -> Result<SoloSession> {
         if player.is_empty()
@@ -171,15 +174,29 @@ impl SoloEngine {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or("invalid embedded save name")?;
-        let checked = SoloPaths::existing(prepared.resources(), prepared.private_root(), folder)?;
+        let lease = SessionLease::acquire(&self.active)?;
+        let checked = if prepared.is_new_world()
+            && !self
+                .first_world_started
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            SoloPaths::first_world(prepared.resources(), prepared.private_root(), folder)?
+        } else {
+            SoloPaths::existing(prepared.resources(), prepared.private_root(), folder)?
+        };
         if checked.world() != prepared.world() || checked.cache() != prepared.cache() {
             return Err("embedded save or storage path changed".into());
         }
-        let lease = SessionLease::acquire(&self.active)?;
+        if checked.is_new_world() {
+            self.first_world_started
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        let mut options = self.options.clone();
+        options.solo_paths = Some(Arc::new(checked));
         let (server, ready) = super::integrated::spawn_embedded(
             self.resources.clone(),
             self.pack.clone(),
-            self.options.clone(),
+            options,
             self.settings.clone(),
             player.to_owned(),
         )?;

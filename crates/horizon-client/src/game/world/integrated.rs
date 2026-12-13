@@ -1588,7 +1588,7 @@ pub(super) fn spawn_embedded(
         world,
         folder,
         rule_registry: Arc::new(crate::game::api_values::game_rule_registry()),
-        name: None,
+        name: paths.is_new_world().then(|| "Horizon".to_owned()),
         seed: None,
         creative: false,
         create: None,

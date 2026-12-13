@@ -109,12 +109,28 @@ fn main() -> anyhow::Result<()> {
     #[cfg(feature = "horizon-mesh-probe")]
     let preview = {
         let copy = std::env::var_os("HORIZON_XR_EDITABLE_COPY").map(std::path::PathBuf::from);
+        #[cfg(feature = "horizon-live-solo")]
+        let solo = std::env::var_os("HORIZON_XR_SOLO_ROOT")
+            .map(std::path::PathBuf::from)
+            .map(|root| {
+                horizon_game::SoloPaths::first_world(&root.join("resources"), &root, "fixture")
+            })
+            .transpose()?;
+        #[cfg(feature = "horizon-live-solo")]
+        anyhow::ensure!(
+            solo.is_none() || (copy.is_none() && preview.is_none()),
+            "choose solo or a preview mode, not both"
+        );
         anyhow::ensure!(
             copy.is_none() || preview.is_none(),
             "choose one preview mode"
         );
-        copy.map(horizon_xr_probe::LaunchPreview::Editable)
-            .or_else(|| preview.map(horizon_xr_probe::LaunchPreview::ReadOnly))
+        let preview = copy
+            .map(horizon_xr_probe::LaunchPreview::Editable)
+            .or_else(|| preview.map(horizon_xr_probe::LaunchPreview::ReadOnly));
+        #[cfg(feature = "horizon-live-solo")]
+        let preview = solo.map(horizon_xr_probe::LaunchPreview::Solo).or(preview);
+        preview
     };
     let stop = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&stop);

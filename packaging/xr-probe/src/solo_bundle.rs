@@ -164,6 +164,40 @@ mod tests {
     }
 
     #[test]
+    fn resources_only_bundle_leaves_world_creation_to_the_server() {
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "solo-zip-first-world-{:032x}",
+            u128::from_le_bytes(random)
+        ));
+        fs::create_dir(&root).unwrap();
+        let work = Stage(root);
+        let manifest = format!(
+            r#"{{"minecraft":"{}","data_version":{}}}"#,
+            horizon_core::VANILLA_VERSION,
+            horizon_core::version::DATA_VERSION,
+        );
+        let resources_only = zip(&[
+            (MARKER, FORMAT),
+            ("resources/horizon-resources.json", manifest.as_bytes()),
+        ]);
+        install(resources_only.as_slice(), &work.0, |path| {
+            let paths =
+                horizon_game::SoloPaths::first_world(&path.join("resources"), path, "fixture")?;
+            assert!(!paths.world().exists());
+            Ok(())
+        })
+        .unwrap();
+        let installed = work.0.join("horizon-solo");
+        assert!(!installed.join("saves").exists());
+        assert_eq!(
+            fs::read_to_string(installed.join("resources/horizon-resources.json")).unwrap(),
+            manifest
+        );
+    }
+
+    #[test]
     fn only_a_validated_new_bundle_is_published() {
         let mut random = [0; 16];
         getrandom::fill(&mut random).unwrap();

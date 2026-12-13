@@ -1550,7 +1550,7 @@ fn android_main(app: android_activity::AndroidApp) {
                 match android_preview::shared_file(&app) {
                     Ok(Some((file, _))) => {
                         let installed = solo_bundle::install(file, &root, |stage| {
-                            horizon_game::SoloPaths::existing(
+                            horizon_game::SoloPaths::first_world(
                                 &stage.join("resources"),
                                 stage,
                                 "fixture",
@@ -1569,8 +1569,8 @@ fn android_main(app: android_activity::AndroidApp) {
                     }
                 }
                 let root = root.join("horizon-solo");
-                horizon_game::SoloPaths::existing(&root.join("resources"), &root, "fixture")
-                    .context("prepared solo resources and private save required")
+                horizon_game::SoloPaths::first_world(&root.join("resources"), &root, "fixture")
+                    .context("prepared solo resources required; existing saves must be readable")
             });
         match paths {
             Ok(paths) => (None, Some(LaunchPreview::Solo(paths)), false),

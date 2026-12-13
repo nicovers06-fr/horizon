@@ -83,3 +83,26 @@ cargo run -p horizon-prepare --example official_input_plan -- \
 Android still needs to connect this plan to an entitled download and to
 a working on-device exporter before the first-run UI can offer playable
 solo mode without an imported prepared directory.
+
+### First world on Android
+
+The live Android app no longer needs a pre-made save alongside a valid
+prepared resource folder. When the application's default private world
+directory is absent, the integrated server reserves it exclusively and
+generates the world with Horizon's standard generator. Later launches
+open the same save. An existing incomplete, linked, or unreadable save
+is an error; it is never silently replaced. A private prepared-resource
+ZIP can omit the save; if it supplies one, its level data is validated
+through the existing import path.
+
+Developer regression check with previously prepared resources and a fresh,
+empty private directory (no sample world is needed):
+
+```sh
+cargo run --no-default-features -p horizon-game --example first_solo_world -- \
+  /absolute/prepared/resources /absolute/empty/private-root
+```
+
+This does not yet prepare the official resources on Android. It verifies
+that a compatible prepared resource folder is enough to start world
+creation, even when there is no save to import.

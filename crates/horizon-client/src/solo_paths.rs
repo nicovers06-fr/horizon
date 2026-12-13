@@ -37,19 +37,37 @@ const MANIFEST: &str = "horizon-resources.json";
 const MANIFEST_LIMIT: u64 = 128 * 1024;
 
 /// Paths resolved by the host before loading registries or starting a worker.
-/// The caller provides a private, already staged save; this does not import it.
+/// The host can open a private save or reserve a genuinely absent first world.
+/// Existing incomplete saves are never reset.
 #[derive(Debug)]
 pub struct SoloPaths {
     private_root: PathBuf,
     resources: PathBuf,
     world: PathBuf,
     cache: PathBuf,
+    create_first: bool,
 }
 
 impl SoloPaths {
     /// Resolve an existing world in `private_root/saves`. This intentionally
     /// does not accept a missing save or substitute the process directory.
     pub fn existing(resources: &Path, private_root: &Path, folder: &str) -> io::Result<Self> {
+        Self::resolve(resources, private_root, folder, false)
+    }
+
+    /// Open an existing private world, or plan creation if the whole save
+    /// directory is absent. A present directory without plain level data is
+    /// never considered new. This preflight does not create any files.
+    pub fn first_world(resources: &Path, private_root: &Path, folder: &str) -> io::Result<Self> {
+        Self::resolve(resources, private_root, folder, true)
+    }
+
+    fn resolve(
+        resources: &Path,
+        private_root: &Path,
+        folder: &str,
+        allow_new: bool,
+    ) -> io::Result<Self> {
         let invalid = |message| io::Error::new(io::ErrorKind::InvalidInput, message);
         let mut components = Path::new(folder).components();
         if !matches!(
@@ -68,11 +86,23 @@ impl SoloPaths {
         let saves = root.join("saves");
         let world = saves.join(folder);
         let cache = root.join(".horizon-cache");
-        for directory in [&saves, &world] {
-            if !fs::symlink_metadata(directory)?.is_dir() {
-                return Err(invalid("save path must not use a symbolic link"));
-            }
+        match fs::symlink_metadata(&saves) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if allow_new && error.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(invalid("save path must not use a symbolic link")),
+            Err(error) => return Err(error),
         }
+        let create_first = match fs::symlink_metadata(&world) {
+            Ok(meta) if meta.is_dir() => {
+                if !fs::symlink_metadata(world.join("level.dat"))?.is_file() {
+                    return Err(invalid("expected plain existing level data"));
+                }
+                false
+            }
+            Err(error) if allow_new && error.kind() == io::ErrorKind::NotFound => true,
+            Ok(_) => return Err(invalid("save path must not use a symbolic link")),
+            Err(error) => return Err(error),
+        };
         match fs::symlink_metadata(&cache) {
             Ok(meta) if !meta.is_dir() => {
                 return Err(invalid("cache path must be a directory, not a link"));
@@ -89,12 +119,8 @@ impl SoloPaths {
                 "world, writable cache and prepared resources must be separate",
             ));
         }
-        for file in [world.join("level.dat"), resources.join(MANIFEST)] {
-            if !fs::symlink_metadata(file)?.is_file() {
-                return Err(invalid(
-                    "expected plain level data and prepared resource manifest",
-                ));
-            }
+        if !fs::symlink_metadata(resources.join(MANIFEST))?.is_file() {
+            return Err(invalid("expected plain prepared resource manifest"));
         }
         let mut manifest = Vec::new();
         File::open(resources.join(MANIFEST))?
@@ -116,7 +142,37 @@ impl SoloPaths {
             resources,
             world,
             cache,
+            create_first,
         })
+    }
+
+    pub(crate) fn is_new_world(&self) -> bool {
+        self.create_first
+    }
+
+    /// Claim a slot exclusively on the real server startup path. Do not
+    /// accept a directory that appeared since preflight, even if it is empty.
+    pub(crate) fn reserve_first_world(&self) -> io::Result<()> {
+        if !self.create_first {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a first-world request",
+            ));
+        }
+        let saves = self.private_root.join("saves");
+        match fs::create_dir(&saves) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&saves)?.is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "invalid saves directory",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        fs::create_dir(&self.world)
     }
 
     pub(crate) fn private_root(&self) -> &Path {
@@ -177,6 +233,47 @@ mod tests {
             fs::read(world.join("level.dat")).unwrap(),
             b"preflight only"
         );
+    }
+
+    #[test]
+    fn first_world_preflights_without_writes_and_never_adopts_an_existing_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path();
+        let resources = private.join("resources");
+        fs::create_dir(&resources).unwrap();
+        let manifest = resources.join(MANIFEST);
+        fs::write(&manifest, b"{}").unwrap();
+        assert!(SoloPaths::first_world(&resources, private, "fixture").is_err());
+        assert!(!private.join("saves").exists());
+        fs::write(
+            &manifest,
+            serde_json::to_vec(&serde_json::json!({
+                "minecraft": horizon_core::VANILLA_VERSION,
+                "data_version": horizon_core::version::DATA_VERSION,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let first = SoloPaths::first_world(&resources, private, "fixture").unwrap();
+        assert!(first.is_new_world());
+        assert!(!first.world().exists());
+        first.reserve_first_world().unwrap();
+        assert!(first.reserve_first_world().is_err());
+        let unfinished = first.world().join("level.dat_old");
+        fs::write(&unfinished, b"preserve unfinished save").unwrap();
+        assert!(SoloPaths::first_world(&resources, private, "fixture").is_err());
+        assert_eq!(fs::read(&unfinished).unwrap(), b"preserve unfinished save");
+
+        fs::write(first.world().join("level.dat"), b"plain existing level").unwrap();
+        let existing = SoloPaths::first_world(&resources, private, "fixture").unwrap();
+        assert!(!existing.is_new_world());
+        assert!(existing.reserve_first_world().is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(first.world(), private.join("saves/link")).unwrap();
+            assert!(SoloPaths::first_world(&resources, private, "link").is_err());
+        }
     }
 
     #[test]

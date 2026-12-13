@@ -7,8 +7,9 @@ probe's lock or its Rust 1.95 requirements.
 
 On Android this build selects the phone or headset renderer as usual, then
 starts Horizon's in-process solo server for the privately staged
-`horizon-solo/saves/fixture`. It also requires a prepared
-`horizon-solo/resources` for the same game version. It does not download
+`horizon-solo/saves/fixture`. A genuinely absent save is created on
+first launch. A prepared `horizon-solo/resources` for the same game
+version is still required. It does not download
 game data or package Mojang resources. An absent input stops the standalone
 launch instead of selecting the demo.
 
@@ -21,9 +22,11 @@ not the demo ZIP. Put these entries at its root:
 - `horizon-solo.txt`, containing exactly `horizon-solo-bundle-v1` and one LF.
 - `resources/`, containing that player's prepared Horizon resource folder,
   including `horizon-resources.json` for the correct game version.
-- `saves/fixture/`, containing the disposable creative world with
-  `level.dat`, not the original. Omit the old `session.lock` and custom data
-  packs.
+- Optional: `saves/fixture/` containing a disposable copy with
+  `level.dat`, not the original. Omit the old `session.lock` and custom
+  data packs. If there is no save directory in the archive, the live
+  integrated server generates a fresh world. An incomplete save is
+  refused, not reset.
 
 The app stages, validates and then installs one private slot. A ZIP never
 overwrites an installed world, and malformed, oversized, linked and
@@ -34,8 +37,9 @@ resources for them. The real-world device test is still required.
 
 Both render paths use the same bounded view of authoritative voxel updates
 and send the actual ray hit to the real server. The viewport uses the
-existing preview block palette: use a small creative fixture with only
-supported block states, and a block in HorizonXR's selected inventory slot.
+desktop catalog's opaque and alpha-cutout terrain faces and textures.
+For placement tests, use a small creative fixture with a block in
+HorizonXR's selected inventory slot.
 The demo inventory is intentionally not an inventory for the real server.
 Advanced gameplay, survival mining and full palette parity are not claimed.
 
@@ -53,3 +57,9 @@ For a developer signing environment, the existing APK packager accepts
 `XR_DEBUG_KEYSTORE`. It reuses the established package ID and will not
 generate a replacement key for this mode. This only packages the executable;
 it does not stage the assets or certify that the solo fixture works.
+
+For the Linux ARM64 live build, set `HORIZON_XR_SOLO_ROOT` to an absolute
+private directory with `resources/`. This enters the same solo path
+instead of the demo and creates the same default slot when it is absent.
+Do not combine it with the read-only or editable preview variables. This
+is a developer launch option, not a validated Steam Frame release.

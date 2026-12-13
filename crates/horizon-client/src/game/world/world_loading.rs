@@ -155,7 +155,20 @@ impl WorldRequest {
             rule_registry,
             owner,
         } = self;
-        let embedded_existing = options.solo_paths.is_some();
+        if let Some(paths) = options
+            .solo_paths
+            .as_ref()
+            .filter(|paths| paths.is_new_world())
+        {
+            if paths.world() != save_root {
+                return Err("first solo world path changed at server startup".into());
+            }
+            paths.reserve_first_world()?;
+        }
+        let embedded_existing = options
+            .solo_paths
+            .as_ref()
+            .is_some_and(|paths| !paths.is_new_world());
         if embedded_existing && !std::fs::symlink_metadata(save_root.join("level.dat"))?.is_file() {
             return Err(
                 "embedded solo requires an existing plain level.dat on its private copy".into(),
