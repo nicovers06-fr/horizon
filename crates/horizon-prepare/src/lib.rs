@@ -15,6 +15,7 @@ mod check;
 pub mod exporters;
 mod files;
 mod inventory;
+pub mod official_inputs;
 pub mod java;
 pub mod launch_api;
 mod pool;

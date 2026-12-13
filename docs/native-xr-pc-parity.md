@@ -61,3 +61,25 @@ desktop renderer: the window is still bounded, lighting is neutral,
 translucent sorting, fluids, biome tint and the desktop collision and
 inventory behavior are not wired into this frontend. A device with
 insufficient atlas capacity fails explicitly rather than remapping textures.
+
+### First-run acquisition boundary
+
+`horizon_prepare::official_inputs` builds a bounded acquisition plan from
+Horizon release pins and Mojang's matching version and asset-index
+metadata. It identifies game archives, libraries and the original assets
+used by the preparer. A private staging scan counts only files whose size
+and hash pass; cancelled or corrupt downloads do not count as complete.
+The API performs no networking and leaves ownership verification,
+download transport, and running the exporters to the launcher. No Mojang
+data is bundled.
+
+To dry-run the plan on a developer machine (nothing is downloaded):
+
+```sh
+cargo run -p horizon-prepare --example official_input_plan -- \
+  research-lock.json /path/to/26.3.json /path/to/34.json /path/to/private-cache
+```
+
+Android still needs to connect this plan to an entitled download and to
+a working on-device exporter before the first-run UI can offer playable
+solo mode without an imported prepared directory.
