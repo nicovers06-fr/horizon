@@ -1586,6 +1586,7 @@ fn android_main(app: android_activity::AndroidApp) {
             .internal_data_path()
             .context("Android private storage unavailable")
             .and_then(|root| {
+                trace("Solo: check incoming import");
                 match android_preview::shared_file(&app) {
                     Ok(Some((file, _))) => {
                         let installed = solo_bundle::install(file, &root, |stage| {
@@ -1613,8 +1614,10 @@ fn android_main(app: android_activity::AndroidApp) {
                     std::fs::symlink_metadata(&slot),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound
                 ) {
+                    trace("Solo: waiting for first-run setup");
                     return android_first_run::prepare(&app, &root, &mut lifecycle);
                 }
+                trace("Solo: open existing private world");
                 horizon_game::SoloPaths::first_world(&slot.join("resources"), &slot, "fixture")
                     .map(Some)
                     .context("prepared solo resources required; existing saves must be readable")
@@ -1626,6 +1629,7 @@ fn android_main(app: android_activity::AndroidApp) {
                 return;
             }
             Err(error) => {
+                trace("Solo: startup setup or resource validation failed");
                 log::error!("Horizon solo: {error:#}");
                 android_preview::solo_launch_fault(&app);
                 android_flat::finish(&app);

@@ -66,6 +66,7 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
       "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-solo-dev.apk
   if [[ $first_run == 1 ]]; then
+    args+=(--features horizon-startup-diagnostics)
     : "${XR_REVIEWED_ANDROID_JVM:?Point to a verified Android OpenJDK 25 image}"
     : "${XR_VERIFIED_EXPORTER_RELEASE:?Point to the checked Horizon exporter release}"
     top=$(cd "$root/../.." && pwd)
@@ -75,8 +76,8 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
       -- "$XR_VERIFIED_EXPORTER_RELEASE" "$work/exporters")
     # Keep this test flavor distinct. Setup starts only after explicit consent
     # on the device; Internet permission is included only in this flavor.
-    sed -i -e 's/versionCode="45"/versionCode="47"/' \
-      -e 's/versionName="0.30.0-dev"/versionName="0.30.2-payload-dev"/' \
+    sed -i -e 's/versionCode="45"/versionCode="48"/' \
+      -e 's/versionName="0.30.0-dev"/versionName="0.30.3-trace-dev"/' \
       -e 's/Horizon Solo (dev)/Horizon Solo (first-run test)/' \
       -e 's/android:hasCode="false"/android:hasCode="true"/' \
       -e 's/android:name="android.app.NativeActivity"/android:name="fr.nicovers06.horizonxr.setup.SetupActivity"/' \

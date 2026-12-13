@@ -2,6 +2,12 @@ package fr.nicovers06.horizonxr.setup;
 
 import android.app.Dialog;
 import android.app.NativeActivity;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Log;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -14,6 +20,9 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -21,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class SetupActivity extends NativeActivity {
     private final AtomicInteger choice = new AtomicInteger();
     private Dialog setupDialog;
+    private Uri startupReport;
     private TextView status;
     private Button start;
     private Button cancel;
@@ -28,9 +38,51 @@ public final class SetupActivity extends NativeActivity {
     private boolean running;
     private final boolean french = "fr".equals(Locale.getDefault().getLanguage());
 
+    @Override
+    protected void onCreate(Bundle state) {
+        beginStartupReport();
+        markStartup("H0 Android activity: before native load");
+        try {
+            super.onCreate(state);
+        } catch (RuntimeException | LinkageError failure) {
+            // Fixed error class only: never copy credentials, paths or an exception dump.
+            markStartup(failure instanceof LinkageError
+                    ? "H0L Android failed to load the native engine"
+                    : "H0A Android failed to create the native activity");
+            throw failure;
+        }
+        markStartup("H1 Android activity: native load returned");
+    }
+
+    private void beginStartupReport() {
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME,
+                    "Horizon-Solo-demarrage-" + System.currentTimeMillis() + ".txt");
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            startupReport = getContentResolver().insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        } catch (RuntimeException unavailable) {
+            Log.w("HorizonXR", "Could not create the local startup report");
+        }
+    }
+
+    private void markStartup(String code) {
+        Uri report = startupReport;
+        if (report == null) return;
+        try (OutputStream out = getContentResolver().openOutputStream(report, "wa")) {
+            if (out != null) out.write((code + "\n").getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException | RuntimeException unavailable) {
+            startupReport = null;
+            Log.w("HorizonXR", "Could not write the local startup report");
+        }
+    }
+
     public void horizonShowSetup() {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed() || setupDialog != null) return;
+            markStartup("H2 setup requested by native engine");
             // NativeActivity takes its own window's surface and input queue.
             // Use an ordinary separate window so Android can draw and route taps
             // before the Rust renderer has a frame to show.
@@ -73,6 +125,7 @@ public final class SetupActivity extends NativeActivity {
             start.setOnClickListener(v -> {
                 if (running) return;
                 running = true;
+                markStartup("H4 player requested first-run preparation");
                 showState(1, -1);
                 choice.set(1);
             });
@@ -92,6 +145,7 @@ public final class SetupActivity extends NativeActivity {
             dialog.setContentView(overlay);
             setupDialog = dialog;
             dialog.show();
+            markStartup("H3 setup window shown");
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -112,7 +166,10 @@ public final class SetupActivity extends NativeActivity {
     }
 
     public void horizonHideSetup() {
-        runOnUiThread(this::closeSetupDialog);
+        runOnUiThread(() -> {
+            markStartup("H5 setup completed; switching to renderer");
+            closeSetupDialog();
+        });
     }
 
     @Override
