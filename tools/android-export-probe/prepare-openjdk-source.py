@@ -76,8 +76,21 @@ def prepare(root, original):
         if source.count(before) != 1:
             raise ValueError(f"unexpected rebased source in {name}")
         path.write_text(source.replace(before, after, 1))
+    # Bionic provides dlvsym from API 24. Keep the compatibility shim only
+    # for older Android targets and musl, where the symbol is unavailable.
+    path = root / "src/hotspot/os/linux/os_linux.cpp"
+    source = path.read_text()
+    guard = "#if defined(MUSL_LIBC) || defined(__ANDROID__)\n// dlvsym is not a part of POSIX"
+    if source.count(guard) != 1:
+        raise ValueError("unexpected Android dlvsym shim")
+    path.write_text(source.replace(
+        guard,
+        "#if defined(MUSL_LIBC) || (defined(__ANDROID__) && __ANDROID_API__ < 24)\n"
+        "// dlvsym is not a part of POSIX",
+        1,
+    ))
     git("diff", "--check")
-    print(f"Applied pinned Android port to {JDK_SOURCE}; rebased two known hunks.")
+    print(f"Applied pinned Android port to {JDK_SOURCE}; rebased two known hunks and selected the API-level dlvsym shim.")
 
 
 if __name__ == "__main__":
