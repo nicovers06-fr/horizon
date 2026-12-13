@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 
 append = runpy.run_path(str(Path(__file__).with_name("append-first-run-payload.py")))["append"]
 
@@ -77,6 +78,37 @@ class PayloadTest(unittest.TestCase):
             apk.writestr("assets/foreign.jar", b"fixture")
         with self.assertRaisesRegex(ValueError, "unexpected APK member: assets/foreign.jar"):
             verify(self.apk)
+
+    def test_first_run_has_separate_panel_and_immersive_routes(self):
+        manifest = self.root / "AndroidManifest.xml"
+        source = Path(__file__).with_name(manifest.name).read_text()
+        manifest.write_text(source.replace(
+            "android.app.NativeActivity", "fr.nicovers06.horizonxr.setup.SetupActivity"
+        ))
+        script = runpy.run_path(str(Path(__file__).with_name("split-first-run-manifest.py")))
+        script["split"](manifest)
+        a = script["a"]
+        launcher = "android.intent.category.LAUNCHER"
+        hmd = "org.khronos.openxr.intent.category.IMMERSIVE_HMD"
+        panel, vr = ET.parse(manifest).findall("./application/activity")
+        self.assertEqual(panel.attrib[a("exported")], "true")
+        self.assertEqual(vr.attrib[a("exported")], "false")
+        self.assertTrue(vr.attrib[a("name")].endswith("$Immersive"))
+        self.assertIn(a("taskAffinity"), vr.attrib)
+        categories = lambda node: {child.attrib[a("name")] for child in node.findall(".//category")}
+        self.assertEqual(categories(panel), {launcher, "com.oculus.intent.category.2D"})
+        self.assertEqual(categories(vr), {hmd, "com.oculus.intent.category.VR",
+                                          "android.intent.category.DEFAULT"})
+        aapt2 = os.environ.get("TEST_AAPT2")
+        if aapt2:
+            subprocess.run(
+                [aapt2, "link", "-I", os.environ["TEST_ANDROID_PLATFORM"],
+                 "--manifest", str(manifest), "-o", str(self.apk)], check=True,
+            )
+            data = subprocess.check_output([aapt2, "dump", "badging", str(self.apk)], text=True)
+            entries = [line for line in data.splitlines() if line.startswith("launchable-activity:")]
+            self.assertEqual(len(entries), 1)
+            self.assertIn("name='fr.nicovers06.horizonxr.setup.SetupActivity'", entries[0])
 
     def test_large_modules_need_the_exact_runtime_path(self):
         actual_image_size = 150_232_464

@@ -2,6 +2,10 @@
 
 Ce guide couvre le **prototype autonome jouable** : téléphone Android, Meta Quest 3, PICO 4 et Steam Frame sous Linux ARM64. Les commandes décrivent ce qui est implémenté, pas une certification matérielle. Quest 3 et le mode téléphone ont été utilisés pendant le développement ; les profils PICO 4 et Steam Frame restent à essayer sur leurs appareils. Le client PC Horizon classique a ses propres réglages et n’est pas couvert ici.
 
+## Premier lancement du mode Solo
+
+Sur un casque Android, prépare le jeu dans le panneau, puis sélectionne **Entrer en VR** avec le pointeur du casque. Sur téléphone, le jeu passe directement en 3D après préparation, sans ce bouton. Steam Frame ne passe pas par cet écran Android.
+
 ## Jouer dans le monde
 
 | Action | Téléphone Android (paysage) | Meta Quest 3 | PICO 4 | Steam Frame (profil natif) |

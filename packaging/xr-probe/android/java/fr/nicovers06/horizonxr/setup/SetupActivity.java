@@ -1,8 +1,10 @@
 package fr.nicovers06.horizonxr.setup;
 
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.NativeActivity;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -27,7 +29,10 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** First-run UI only; the Rust host owns the world and the setup worker. */
-public final class SetupActivity extends NativeActivity {
+public class SetupActivity extends NativeActivity {
+    /** Explicit second entry point, after the launcher has validated the local world. */
+    public static final class Immersive extends SetupActivity {}
+
     private final AtomicInteger choice = new AtomicInteger();
     private Dialog setupDialog;
     private Uri startupReport;
@@ -170,6 +175,44 @@ public final class SetupActivity extends NativeActivity {
             markStartup("H5 setup completed; switching to renderer");
             closeSetupDialog();
         });
+    }
+
+    /** Returns true only for the panel entry point, never the VR activity. */
+    public boolean horizonOfferImmersive() {
+        if (this instanceof Immersive) return false;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            closeSetupDialog();
+            markStartup("H6 headset panel ready");
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("Horizon Solo")
+                    .setMessage(french ? "Le jeu est prêt. Lance le mode VR."
+                            : "The game is ready. Start VR.")
+                    .setPositiveButton(french ? "Entrer en VR" : "Enter VR", null)
+                    .setNegativeButton(french ? "Quitter" : "Exit", (d, w) -> finish())
+                    .setOnCancelListener(d -> finish())
+                    .create();
+            setupDialog = dialog;
+            dialog.show();
+            Button enter = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            enter.setOnClickListener(v -> {
+                enter.setEnabled(false);
+                try {
+                    Intent intent = new Intent(this, Immersive.class)
+                            .setAction(Intent.ACTION_MAIN)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                    markStartup("H7 immersive activity requested");
+                    finishAndRemoveTask();
+                } catch (RuntimeException unavailable) {
+                    markStartup("H7F immersive activity unavailable");
+                    dialog.setMessage(french ? "Impossible d’ouvrir le mode VR. Réessaie."
+                            : "Could not open VR. Try again.");
+                    enter.setEnabled(true);
+                }
+            });
+        });
+        return true;
     }
 
     @Override

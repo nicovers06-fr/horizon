@@ -126,11 +126,29 @@ pub(crate) fn prepare(
     }
 }
 
+/// Keep processing NativeActivity events until the panel exits or the player
+/// starts the separate immersive activity. The panel never talks to OpenXR.
+pub(crate) fn offer_immersive(app: &AndroidApp) -> Result<bool> {
+    if call(app, Ui::OfferImmersive)? == 0 {
+        return Ok(false);
+    }
+    let mut closed = false;
+    while !closed {
+        app.poll_events(None, |event| {
+            if matches!(event, PollEvent::Main(MainEvent::Destroy)) {
+                closed = true;
+            }
+        });
+    }
+    Ok(true)
+}
+
 enum Ui {
     Show,
     Choice,
     State(i32, i32),
     Hide,
+    OfferImmersive,
 }
 
 fn call(app: &AndroidApp, action: Ui) -> Result<i32> {
@@ -165,6 +183,17 @@ fn call(app: &AndroidApp, action: Ui) -> Result<i32> {
                     jni_sig!("(II)V"),
                     &[JValue::Int(stage), JValue::Int(percent)],
                 )?;
+            }
+            Ui::OfferImmersive => {
+                let shown = env
+                    .call_method(
+                        &activity,
+                        jni_str!("horizonOfferImmersive"),
+                        jni_sig!("()Z"),
+                        &[],
+                    )?
+                    .z()?;
+                return Ok(i32::from(shown));
             }
             Ui::Hide => {
                 env.call_method(

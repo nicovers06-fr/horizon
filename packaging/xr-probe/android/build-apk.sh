@@ -76,12 +76,13 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
       -- "$XR_VERIFIED_EXPORTER_RELEASE" "$work/exporters")
     # Keep this test flavor distinct. Setup starts only after explicit consent
     # on the device; Internet permission is included only in this flavor.
-    sed -i -e 's/versionCode="45"/versionCode="49"/' \
-      -e 's/versionName="0.30.0-dev"/versionName="0.30.4-trace-dev"/' \
+    sed -i -e 's/versionCode="45"/versionCode="50"/' \
+      -e 's/versionName="0.30.0-dev"/versionName="0.30.5-trace-dev"/' \
       -e 's/Horizon Solo (dev)/Horizon Solo (first-run test)/' \
       -e 's/android:hasCode="false"/android:hasCode="true"/' \
       -e 's/android:name="android.app.NativeActivity"/android:name="fr.nicovers06.horizonxr.setup.SetupActivity"/' \
       -e '/<uses-sdk /a\    <uses-permission android:name="android.permission.INTERNET" />' "$manifest"
+    python3 "$root/android/split-first-run-manifest.py" "$manifest"
     bash "$root/android/build-setup-ui.sh" "$platform" "$tools/d8" "$work/setup-ui"
     apk=horizon-xr-solo-payload-dev.apk
   fi

@@ -1690,7 +1690,20 @@ fn android_main(app: android_activity::AndroidApp) {
             }
             return;
         }
-        Ok(true) => trace("Android: selected headset renderer"),
+        Ok(true) => {
+            #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+            match android_first_run::offer_immersive(&app) {
+                Ok(true) => return,
+                Ok(false) => (), // The explicit immersive activity handles OpenXR.
+                Err(error) => {
+                    trace("Horizon: could not open headset launcher panel");
+                    log::error!("Horizon headset panel: {error:#}");
+                    android_flat::finish(&app);
+                    return;
+                }
+            }
+            trace("Android: selected headset renderer");
+        }
         Err(error) => {
             // Preserve the headset path when the platform check itself fails.
             log::warn!("Horizon form-factor detection unavailable: {error:#}");
