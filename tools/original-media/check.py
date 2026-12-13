@@ -10,7 +10,7 @@ import tempfile
 import wave
 import zipfile
 
-from build import ACTIONS, MATERIALS, SIZE, TEXTURES, demo_atlas, impact, solo_textures, write_pack
+from build import ACTIONS, MATERIALS, SIZE, TEXTURES, demo_atlas, impact, pixels, solo_textures, write_pack
 
 with tempfile.TemporaryDirectory() as work:
     path = Path(work) / "preview.zip"
@@ -22,6 +22,10 @@ with tempfile.TemporaryDirectory() as work:
     assert len(list(built_in.glob("*.png"))) == len(TEXTURES)
     assert len(set(TEXTURES)) == len(TEXTURES)
     assert {"gravel", "diamond_ore", "deepslate_gold_ore", "dark_oak_log_top", "birch_planks"} <= set(TEXTURES)
+    for name in ("oak_leaves", "cherry_leaves", "poppy", "white_tulip"):
+        assert {a for *_, a in pixels(name)} == {0, 255}, name
+    for name in ("bricks", "sandstone_top", "rooted_dirt"):
+        assert {a for *_, a in pixels(name)} == {255}, name
     fingerprints = set()
     with zipfile.ZipFile(path) as archive:
         assert archive.testzip() is None

@@ -15,6 +15,7 @@ import wave
 import zipfile
 import zlib
 
+from surfaces import TEXTURES as SURFACES, surface_pixel
 from terrain import TEXTURES as TERRAIN, terrain_pixel
 
 SIZE = 16
@@ -22,7 +23,7 @@ RATE = 24000
 TEXTURES = (
     "stone", "cobblestone", "dirt", "grass_block_top", "grass_block_side",
     "grass_block_side_overlay", "sand", "oak_log", "oak_log_top", "oak_planks",
-    *TERRAIN,
+    *TERRAIN, *SURFACES,
 )
 MATERIALS = {"stone": (420, 1630), "gravel": (270, 1990), "grass": (165, 3100),
              "sand": (135, 2500), "wood": (220, 1210)}
@@ -85,9 +86,13 @@ def pixels(name):
                     shade += 9
             else:
                 sample = terrain_pixel(name, x, y, jitter)
-                if sample is None:
-                    raise ValueError(f"No Relief pattern for {name}")
-                color, shade = sample
+                if sample is not None:
+                    color, shade = sample
+                else:
+                    surface = surface_pixel(name, x, y, jitter)
+                    if surface is None:
+                        raise ValueError(f"No Relief pattern for {name}")
+                    color, shade, opacity = surface
             yield (*rgb(color, shade), opacity)
 
 

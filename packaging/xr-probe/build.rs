@@ -16,6 +16,7 @@ fn main() {
         let generator = "../../tools/original-media/build.py";
         println!("cargo:rerun-if-changed={generator}");
         println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
+        println!("cargo:rerun-if-changed=../../tools/original-media/surfaces.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("relief.rgba");
         assert!(
             std::process::Command::new("python3")
@@ -32,6 +33,7 @@ fn main() {
         let generator = "../../tools/original-media/build.py";
         println!("cargo:rerun-if-changed={generator}");
         println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
+        println!("cargo:rerun-if-changed=../../tools/original-media/surfaces.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("solo-relief");
         assert!(
             std::process::Command::new("python3")

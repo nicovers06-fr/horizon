@@ -9,7 +9,7 @@ python3 tools/original-media/build.py horizon-relief-preview.zip
 Requires Python 3 and FFmpeg with libvorbis. The generator does not read any
 Minecraft files or make network requests. RGB and alpha are drawn at 16×16
 using independent palettes and patterns; footsteps, placement and breaking
-use synthesized percussion and filtered noise. This lot covers 66 block textures (including terrain, ores and timber families)
+use synthesized percussion and filtered noise. This lot covers 117 block textures (terrain, ores, timber, foliage, flowers and masonry)
 and 45 sounds for stone, gravel/earth, grass, sand and wood. The Solo client
 uses the same generated textures by default, below the player’s chosen
 resource packs. Uncovered surfaces still use the base pack during development;
