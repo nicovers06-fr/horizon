@@ -65,7 +65,8 @@ jobs:
           trap 'rm -rf -- "$data" .local exporters' EXIT
           python3 tools/android-jdk-smoke/fetch-core.py "$data"
           cargo +1.97.0 run --locked -p horizon-prepare --bin horizon-prepare -- \
-            compile-exporters --prepare --root "$PWD" --minecraft-dir "$data/minecraft" --server-jar "$data/server.jar"
+            --prepare --root "$PWD" --minecraft-dir "$data/minecraft" --server-jar "$data/server.jar" \
+            --output "$data/prepared"
           bundles=(.local/exporters/*)
           [[ ${#bundles[@]} == 1 && -d "${bundles[0]}/client" && -d "${bundles[0]}/server" ]]
           cp -a "${bundles[0]}" exporters
