@@ -43,6 +43,12 @@ class PayloadTest(unittest.TestCase):
             self.assertEqual(apk.getinfo("assets/first-run/jvm/runtime/modules").compress_type, zipfile.ZIP_DEFLATED)
             self.assertEqual(apk.read("assets/first-run/horizon/research-lock.json"), b"fixture")
             self.assertEqual(apk.read("assets/first-run/jvm/links/libjvm.so"), b"")
+            index = apk.read("assets/first-run/payload-v1.tsv").decode().splitlines()
+            self.assertEqual(index.pop(0), "horizon-first-run-v1")
+            entries = dict((path, int(size)) for size, path in (line.split("\t") for line in index))
+            self.assertEqual(entries, {item.filename.removeprefix("assets/first-run/"): item.file_size
+                               for item in apk.infolist() if item.filename.startswith("assets/first-run/")
+                               and not item.filename.endswith("/payload-v1.tsv")})
 
     def test_foreign_minecraft_archive_does_not_change_apk(self):
         self.write(self.exporters, "exporters/client/dev/horizonlab/parity/client.jar", b"foreign")

@@ -73,3 +73,12 @@ server data or any save files. The first ten textures are generated offline
 at build time (Python 3); this first integration is not yet a full substitute
 for the source game's remaining art or data. No compiled APK should be
 called final before the full original-media and standalone startup gates pass.
+
+### Signed first-start staging
+
+The optional Android payload has a versioned index of signed data assets.
+The staging reader streams them into the private scratch directory with
+size and path checks, and links only to Java libraries installed by Android.
+It never copies executables into writable storage and never publishes a world
+by itself. The first-run worker still needs to connect this step to resource
+preparation and then validate the completed world before atomic publication.

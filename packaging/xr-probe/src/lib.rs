@@ -1511,6 +1511,13 @@ impl Controls {
     }
 }
 
+#[cfg(all(unix, any(test, all(target_os = "android", horizon_first_run_payload))))]
+#[allow(
+    dead_code,
+    reason = "The standalone worker will acquire its authorized inputs before staging"
+)]
+mod first_run_payload;
+
 #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
 mod android_relief;
 

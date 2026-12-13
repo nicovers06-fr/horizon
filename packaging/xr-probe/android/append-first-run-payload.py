@@ -76,11 +76,20 @@ def staged_entries(jvm, exporters):
 def append(apk_path, jvm, exporters):
     paths = staged_entries(jvm, exporters)
     with zipfile.ZipFile(apk_path, "a") as apk:
-        duplicates = paths.keys() & set(apk.namelist())
+        prefix = "assets/first-run/"
+        index_name = prefix + "payload-v1.tsv"
+        duplicates = (paths.keys() | {index_name}) & set(apk.namelist())
         if duplicates:
             raise ValueError(f"APK already has staged entries: {sorted(duplicates)}")
+        index = []
         for destination, (path, compression) in sorted(paths.items()):
+            if destination.startswith(prefix):
+                name = destination.removeprefix(prefix)
+                if not re.fullmatch(r"[a-zA-Z0-9_./$-]+", name):
+                    raise ValueError(f"unsupported payload path: {name}")
+                index.append(f"{path.stat().st_size}\t{name}\n")
             apk.write(path, destination, compression)
+        apk.writestr(index_name, "horizon-first-run-v1\n" + "".join(index))
 
 
 if __name__ == "__main__":

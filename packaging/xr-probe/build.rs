@@ -4,6 +4,13 @@ fn main() {
     println!(r#"cargo:rustc-check-cfg=cfg(feature, values("horizon-live-solo"))"#);
     println!("cargo:rerun-if-changed=src/cube.wgsl");
     println!("cargo:rustc-check-cfg=cfg(horizon_relief)");
+    println!("cargo:rustc-check-cfg=cfg(horizon_first_run_payload)");
+    println!("cargo:rerun-if-env-changed=XR_HORIZON_FIRST_RUN_PAYLOAD");
+    if env::var("XR_HORIZON_FIRST_RUN_PAYLOAD").as_deref() == Ok("1")
+        && env::var_os("CARGO_FEATURE_HORIZON_LIVE_SOLO").is_some()
+    {
+        println!("cargo:rustc-cfg=horizon_first_run_payload");
+    }
     println!("cargo:rerun-if-env-changed=XR_HORIZON_RELIEF");
     if env::var("XR_HORIZON_RELIEF").as_deref() == Ok("1") {
         let generator = "../../tools/original-media/build.py";

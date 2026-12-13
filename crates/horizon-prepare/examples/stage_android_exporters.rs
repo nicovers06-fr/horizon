@@ -141,12 +141,10 @@ mod tests {
         let temp = fixture();
         fs::write(temp.0.join("exporters/minecraft.jar"), b"foreign").unwrap();
         let out = temp.0.join("staged");
-        assert!(
-            stage(&temp.0, &out)
-                .unwrap_err()
-                .to_string()
-                .contains("unexpected exporter entry")
-        );
+        assert!(stage(&temp.0, &out)
+            .unwrap_err()
+            .to_string()
+            .contains("unexpected exporter entry"));
         assert!(!out.exists());
     }
 
@@ -158,12 +156,10 @@ mod tests {
         fs::write(temp.0.join(SETTINGS), b"test").unwrap();
         fs::write(temp.0.join("exporters/manifest.json"), b"{}").unwrap();
         let out = temp.0.join("staged");
-        assert!(
-            stage(&temp.0, &out)
-                .unwrap_err()
-                .to_string()
-                .contains("does not match")
-        );
+        assert!(stage(&temp.0, &out)
+            .unwrap_err()
+            .to_string()
+            .contains("does not match"));
         assert!(!out.exists());
     }
 }

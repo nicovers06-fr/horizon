@@ -3575,7 +3575,8 @@ pub fn resolved_resources(
     resolved_resources_with_default_art(base, prepared, jar_store, mods, cache, BTreeMap::new())
 }
 
-pub(crate) fn resolved_resources_with_default_art(
+/// Resolve host-provided base art beneath generated files and selected packages.
+pub fn resolved_resources_with_default_art(
     base: &Path,
     prepared: PathBuf,
     jar_store: &Path,
