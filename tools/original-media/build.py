@@ -15,6 +15,7 @@ import wave
 import zipfile
 import zlib
 
+from items import ITEMS, item_pixel
 from surfaces import TEXTURES as SURFACES, surface_pixel
 from terrain import TEXTURES as TERRAIN, terrain_pixel
 
@@ -42,13 +43,20 @@ def turf_height(x):
     return (3, 5, 5, 4, 3, 4, 6, 5, 4, 3, 3, 4, 6, 5, 4, 3)[x]
 
 
-def pixels(name):
-    rand = rng(name)
+def texture_keys():
+    """The exact native loader and ZIP keys; never infer type from basename."""
+    return tuple(f"block/{n}.png" for n in TEXTURES) + tuple(f"item/{n}.png" for n in ITEMS)
+
+
+def pixels(name, family="block"):
+    rand = rng(name if family == "block" else f"{family}/{name}")
     for y in range(SIZE):
         for x in range(SIZE):
             jitter = rand.randint(-9, 9)
             opacity = 255
-            if name in ("dirt", "grass_block_side"):
+            if family == "item":
+                color, shade, opacity = item_pixel(name, x, y, jitter)
+            elif name in ("dirt", "grass_block_side"):
                 color = (119, 87, 62)
                 shade = jitter + (16 if (x + 2 * y) % 17 < 3 else 0)
                 if name == "grass_block_side" and y < turf_height(x):
@@ -96,11 +104,11 @@ def pixels(name):
             yield (*rgb(color, shade), opacity)
 
 
-def png(name):
+def png(name, family="block"):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-    data = bytes(ch for pixel in pixels(name) for ch in pixel)
+    data = bytes(ch for pixel in pixels(name, family) for ch in pixel)
     scan = b"".join(b"\0" + data[i:i+SIZE*4] for i in range(0, len(data), SIZE*4))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(scan, 9)) + chunk(b"IEND", b""))
@@ -110,10 +118,12 @@ def solo_textures(destination):
     """Emit the authored PNGs plus compile-time keys for the real solo renderer."""
     destination.mkdir(parents=True, exist_ok=True)
     lines = ["const TEXTURES: &[(&str, &[u8])] = &["]
-    for texture in TEXTURES:
-        file = f"{texture}.png"
-        (destination / file).write_bytes(png(texture))
-        lines.append(f'    ("assets/minecraft/textures/block/{file}", include_bytes!("{file}")),')
+    for key in texture_keys():
+        family, file = key.split("/")
+        output = destination / key
+        output.parent.mkdir(exist_ok=True)
+        output.write_bytes(png(file.removesuffix(".png"), family))
+        lines.append(f'    ("assets/minecraft/textures/{key}", include_bytes!("{key}")),')
     (destination / "textures.rs").write_text("\n".join(lines + ["];"]) + "\n")
 
 
@@ -173,8 +183,9 @@ def write_pack(destination, ffmpeg):
     entries = {"pack.mcmeta": json.dumps({"pack": {"description": "Horizon • Relief (preview)",
                                                    "min_format": [97, 1], "max_format": [97, 1]}})}
     events = {}
-    for texture in TEXTURES:
-        entries[f"assets/minecraft/textures/block/{texture}.png"] = png(texture)
+    for key in texture_keys():
+        family, file = key.split("/")
+        entries[f"assets/minecraft/textures/{key}"] = png(file.removesuffix(".png"), family)
     for material in MATERIALS:
         for action in ACTIONS:
             names = [f"relief:blocks/{material}/{action}{take}" for take in (1, 2, 3)]

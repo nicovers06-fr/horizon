@@ -41,6 +41,14 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(self.gate().returncode, 0)
         self.assertEqual(compare(self.root)["base"], 1)
 
+    def test_identical_basenames_are_not_confused_between_blocks_and_items(self):
+        (self.textures / "item").mkdir()
+        (self.textures / "item/iron_pickaxe.png").touch()
+        (self.textures / "block/iron_pickaxe.png").touch()
+        report = compare(self.root)
+        self.assertEqual(report["relief"], 1)
+        self.assertEqual(report["missing"], ["block/iron_pickaxe.png"])
+
     def test_empty_input_is_not_full_coverage(self):
         self.assertEqual(self.gate().returncode, 2)
 

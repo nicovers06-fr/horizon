@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-from build import TEXTURES
+from build import texture_keys
 
 
 def texture_paths(prepared):
@@ -32,7 +32,7 @@ def texture_paths(prepared):
 
 def compare(prepared):
     base = texture_paths(prepared)
-    relief = {f"block/{name}.png" for name in TEXTURES}
+    relief = set(texture_keys())
     matched = base & relief
     missing = base - relief
     # Keep lists stable and portable. They contain resource keys, not local paths.

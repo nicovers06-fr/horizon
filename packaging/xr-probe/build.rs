@@ -17,6 +17,7 @@ fn main() {
         println!("cargo:rerun-if-changed={generator}");
         println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
         println!("cargo:rerun-if-changed=../../tools/original-media/surfaces.py");
+        println!("cargo:rerun-if-changed=../../tools/original-media/items.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("relief.rgba");
         assert!(
             std::process::Command::new("python3")
@@ -34,6 +35,7 @@ fn main() {
         println!("cargo:rerun-if-changed={generator}");
         println!("cargo:rerun-if-changed=../../tools/original-media/terrain.py");
         println!("cargo:rerun-if-changed=../../tools/original-media/surfaces.py");
+        println!("cargo:rerun-if-changed=../../tools/original-media/items.py");
         let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("solo-relief");
         assert!(
             std::process::Command::new("python3")
