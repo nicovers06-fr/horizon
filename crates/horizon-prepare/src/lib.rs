@@ -15,9 +15,11 @@ mod check;
 pub mod exporters;
 mod files;
 mod inventory;
-pub mod official_inputs;
 pub mod java;
 pub mod launch_api;
+#[cfg(feature = "official-https")]
+pub mod official_https;
+pub mod official_inputs;
 mod pool;
 pub mod pyjson;
 mod sounds;

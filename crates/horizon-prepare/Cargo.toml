@@ -25,3 +25,16 @@ sha2 = "0.10"
 [[bin]]
 name = "horizon-prepare"
 path = "src/main.rs"
+
+[features]
+official-https = ["dep:ureq"]
+
+[dependencies.ureq]
+version = "2"
+default-features = false
+features = ["tls"]
+optional = true
+
+[[example]]
+name = "official_input_download"
+required-features = ["official-https"]

@@ -69,9 +69,14 @@ Horizon release pins and Mojang's matching version and asset-index
 metadata. It identifies game archives, libraries and the original assets
 used by the preparer. A private staging scan counts only files whose size
 and hash pass; cancelled or corrupt downloads do not count as complete.
-The API performs no networking and leaves ownership verification,
-download transport, and running the exporters to the launcher. No Mojang
-data is bundled.
+The platform-neutral API delegates networking to a caller; the optional
+`official-https` feature supplies a blocking Rustls transport, restricted to
+exact official hosts over HTTPS. It does not follow redirects, forward a
+session, or accept partial HTTP responses. The first request comes from a
+release-pinned fingerprint; the version document must verify before the
+asset index can be requested. A completely verified cache resumes offline.
+Ownership authorization and the export step still belong to the launcher.
+No Mojang data is bundled.
 
 To dry-run the plan on a developer machine (nothing is downloaded):
 
@@ -80,9 +85,20 @@ cargo run -p horizon-prepare --example official_input_plan -- \
   research-lock.json /path/to/26.3.json /path/to/34.json /path/to/private-cache
 ```
 
-Android still needs to connect this plan to an entitled download and to
-a working on-device exporter before the first-run UI can offer playable
-solo mode without an imported prepared directory.
+To run acquisition in a developer environment with a licensed copy, pass
+one of the release's accepted `manifest_sha1` values and an existing
+private directory. This writes verified inputs, not playable resources:
+
+```sh
+cargo run -p horizon-prepare --features official-https --example official_input_download -- \
+  research-lock.json <manifest-sha1> /absolute/private-cache
+```
+
+Android still needs to invoke the Rust worker through first-run UI and
+run the Java 25 preparation exporters in an Android-compatible process.
+The desktop exporter currently starts a JVM as a subprocess; that is not
+a validated Android runner. The Rust game must not read an incomplete
+staging directory or report it as playable.
 
 ### First world on Android
 

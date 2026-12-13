@@ -69,27 +69,8 @@ impl OfficialInputs {
     pub fn new(trusted_lock: &[u8], manifest: &[u8], index: &[u8]) -> Result<Self, String> {
         let lock = Lock::from_json(Path::new(""), parse(trusted_lock)?)?;
         let manifest_hash = sha1(manifest);
-        if !lock.manifest_accepted(&manifest_hash) {
-            return Err("unrecognized Mojang version metadata".into());
-        }
-        let doc = parse(manifest)?;
-        if text(&doc, "id")? != lock.version {
-            return Err("Mojang version metadata differs from the Horizon version".into());
-        }
-        let assets = member(&doc, "assetIndex")?;
-        let index_id = text(assets, "id")?;
-        if index_id.is_empty() || !index_id.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("invalid official asset index identity".into());
-        }
-        let index_input = from_manifest_file(
-            assets,
-            PathBuf::from(format!("minecraft/assets/indexes/{index_id}.json")),
-            "piston-meta.mojang.com",
-        )?;
-        if index_input.bytes != index.len() as u64
-            || index_input.sha1 != sha1(index)
-            || !lock.asset_index_accepted(&index_input.sha1)
-        {
+        let (doc, index_input) = checked_index_input(&lock, &manifest_hash, manifest)?;
+        if index_input.bytes != index.len() as u64 || index_input.sha1 != sha1(index) {
             return Err("asset index does not match the pinned Mojang version".into());
         }
         let index = parse(index)?;
@@ -170,6 +151,79 @@ impl OfficialInputs {
             .filter(|&n| n <= MAX_INPUT_BYTES)
             .ok_or("official inputs exceed the staging budget")?;
         Ok(Self { files, total_bytes })
+    }
+
+    /// Discover and stage the release files, including the metadata bootstrap.
+    ///
+    /// The caller must pass a release-trusted lock, select one of its exact
+    /// fingerprints, and authorize acquisition before invoking this worker.
+    /// The transport must use verified TLS, must not follow redirects, and
+    /// must return a body only for a complete HTTP 200 response. Call from a
+    /// worker, not a render thread, and bound the transport's read time.
+    /// Success means verified *inputs*, not yet playable resources.
+    pub fn acquire(
+        trusted_lock: &[u8],
+        manifest_hash: &str,
+        root: &Path,
+        mut fetch: impl FnMut(&str) -> io::Result<Box<dyn Read>>,
+        cancelled: impl Fn() -> bool,
+        report: impl FnMut(InputProgress),
+    ) -> io::Result<InputProgress> {
+        let lock = Lock::from_json(Path::new(""), parse(trusted_lock).map_err(invalid_owned)?)
+            .map_err(invalid_owned)?;
+        if manifest_hash.len() != 40
+            || !manifest_hash
+                .bytes()
+                .all(|c| b"0123456789abcdef".contains(&c))
+            || !lock.manifest_accepted(manifest_hash)
+        {
+            return Err(invalid("unrecognized Mojang version metadata fingerprint"));
+        }
+        let root = root.canonicalize()?;
+        let manifest_url = format!(
+            "https://piston-meta.mojang.com/v1/packages/{manifest_hash}/{}.json",
+            lock.version
+        );
+        let manifest_path = PathBuf::from(format!("minecraft/versions/{0}/{0}.json", lock.version));
+        let manifest = read_metadata(
+            &root,
+            &manifest_path,
+            &manifest_url,
+            manifest_hash,
+            None,
+            &mut fetch,
+            &cancelled,
+        )?;
+        let (_, index_input) =
+            checked_index_input(&lock, manifest_hash, &manifest).map_err(invalid_owned)?;
+        let index = read_metadata(
+            &root,
+            index_input.path(),
+            index_input.url(),
+            index_input.sha1(),
+            Some(index_input.bytes()),
+            &mut fetch,
+            &cancelled,
+        )?;
+        let plan = Self::new(trusted_lock, &manifest, &index).map_err(invalid_owned)?;
+        plan.stage(
+            &root,
+            |input| {
+                let metadata = if input.path() == manifest_path {
+                    Some(&manifest)
+                } else if input.path() == index_input.path() {
+                    Some(&index)
+                } else {
+                    None
+                };
+                match metadata {
+                    Some(bytes) => Ok(Box::new(io::Cursor::new(bytes.clone()))),
+                    None => fetch(input.url()),
+                }
+            },
+            cancelled,
+            report,
+        )
     }
 
     pub fn files(&self) -> &[OfficialInput] {
@@ -355,6 +409,92 @@ fn add(files: &mut BTreeMap<PathBuf, OfficialInput>, input: OfficialInput) -> Re
     Ok(())
 }
 
+fn checked_index_input(
+    lock: &Lock,
+    manifest_hash: &str,
+    manifest: &[u8],
+) -> Result<(Value, OfficialInput), String> {
+    if !lock.manifest_accepted(manifest_hash) {
+        return Err("unrecognized Mojang version metadata".into());
+    }
+    let doc = parse(manifest)?;
+    if text(&doc, "id")? != lock.version {
+        return Err("Mojang version metadata differs from the Horizon version".into());
+    }
+    let assets = member(&doc, "assetIndex")?;
+    let index_id = text(assets, "id")?;
+    if index_id.is_empty() || !index_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("invalid official asset index identity".into());
+    }
+    let index = from_manifest_file(
+        assets,
+        PathBuf::from(format!("minecraft/assets/indexes/{index_id}.json")),
+        "piston-meta.mojang.com",
+    )?;
+    if !lock.asset_index_accepted(&index.sha1) || index.bytes > MAX_METADATA as u64 {
+        return Err("unrecognized Mojang asset index".into());
+    }
+    Ok((doc, index))
+}
+
+fn invalid_owned(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn read_metadata(
+    root: &Path,
+    relative: &Path,
+    url: &str,
+    hash: &str,
+    size: Option<u64>,
+    fetch: &mut impl FnMut(&str) -> io::Result<Box<dyn Read>>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<Vec<u8>> {
+    let limit = size.unwrap_or(MAX_METADATA as u64);
+    let read = |mut body: Box<dyn Read>| -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 32 * 1024];
+        while bytes.len() as u64 <= limit {
+            if cancelled() {
+                return Err(cancelled_error());
+            }
+            let take = (limit + 1 - bytes.len() as u64).min(buffer.len() as u64) as usize;
+            let count = body.read(&mut buffer[..take])?;
+            if count == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..count]);
+        }
+        if bytes.len() as u64 > limit
+            || size.is_some_and(|n| n != bytes.len() as u64)
+            || sha1(&bytes) != hash
+        {
+            return Err(invalid(
+                "official metadata failed length or fingerprint verification",
+            ));
+        }
+        Ok(bytes)
+    };
+    if cancelled() {
+        return Err(cancelled_error());
+    }
+    // Read a cached document only if every path segment resolves inside this
+    // private directory without aliases. stage() still verifies it on reuse.
+    let cached = root.join(relative);
+    match cached.canonicalize() {
+        Ok(actual) if actual == cached && fs::symlink_metadata(&actual)?.is_file() => {
+            match read(Box::new(File::open(&actual)?)) {
+                Err(err) if err.kind() == io::ErrorKind::InvalidData => (),
+                result => return result,
+            }
+        }
+        Ok(_) => return Err(invalid("official metadata cache is not a plain file")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+        Err(err) => return Err(err),
+    }
+    read(fetch(url)?)
+}
+
 fn from_manifest_file(doc: &Value, path: PathBuf, host: &str) -> Result<OfficialInput, String> {
     let url = text(doc, "url")?;
     let scheme = format!("https://{host}/");
@@ -471,6 +611,72 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn bootstrap_verifies_inputs_and_resumes_offline() {
+        let (pins, manifest, index) = fixture("piston-data.mojang.com", "lib.jar");
+        let hash = sha1(manifest.as_bytes());
+        let home = Staging::new();
+        let mut urls = Vec::new();
+        let result = OfficialInputs::acquire(
+            pins.as_bytes(),
+            &hash,
+            &home.0,
+            |url| {
+                urls.push(url.to_owned());
+                let bytes = if url.ends_with("/26.3.json") {
+                    manifest.as_bytes()
+                } else if url.ends_with("/index.json") {
+                    index.as_bytes()
+                } else if url.starts_with("https://resources.download.minecraft.net/") {
+                    b"ogg"
+                } else {
+                    b"jar"
+                };
+                Ok(Box::new(io::Cursor::new(bytes.to_vec())))
+            },
+            || false,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(urls.len(), 6);
+        assert!(urls[0].ends_with(&format!("/{hash}/26.3.json")));
+        assert_eq!(urls[1], "https://piston-meta.mojang.com/index.json");
+        assert_eq!(result.verified_files, 6);
+        let resumed = OfficialInputs::acquire(
+            pins.as_bytes(),
+            &hash,
+            &home.0,
+            |_| panic!("fully verified cache must not redownload any file"),
+            || false,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(resumed, result);
+    }
+
+    #[test]
+    fn corrupted_bootstrap_metadata_never_contacts_another_origin_or_stages() {
+        let (pins, manifest, _) = fixture("piston-data.mojang.com", "lib.jar");
+        let home = Staging::new();
+        let mut calls = 0;
+        let error = OfficialInputs::acquire(
+            pins.as_bytes(),
+            &sha1(manifest.as_bytes()),
+            &home.0,
+            |url| {
+                calls += 1;
+                assert!(url.ends_with("/26.3.json"));
+                Ok(Box::new(io::Cursor::new(b"bad")))
+            },
+            || false,
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(calls, 1);
+        assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
     }
 
     #[test]
