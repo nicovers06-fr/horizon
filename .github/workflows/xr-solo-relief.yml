@@ -11,6 +11,10 @@ on:
       - "packaging/xr-probe/src/live_solo.rs"
       - "packaging/xr-probe/src/first_run_payload.rs"
       - "packaging/xr-probe/src/first_run_worker.rs"
+      - "packaging/xr-probe/src/android_first_run.rs"
+      - "packaging/xr-probe/src/android_flat.rs"
+      - "packaging/xr-probe/android/build-*.sh"
+      - "packaging/xr-probe/android/java/**"
       - "packaging/xr-probe/src/lib.rs"
       - "crates/horizon-prepare/**"
       - "packaging/xr-probe/android/*first-run-payload.py"
@@ -57,6 +61,14 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
           export AR_aarch64_linux_android="$bin/llvm-ar"
           XR_HORIZON_FIRST_RUN_PAYLOAD=1 cargo +1.97.0 check --locked --manifest-path packaging/xr-solo/Cargo.toml --target aarch64-linux-android
+      - name: Compile the first-run Activity to Android bytecode
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0'
+          bash packaging/xr-probe/android/build-setup-ui.sh \
+            "$ANDROID_HOME/platforms/android-35/android.jar" \
+            "$ANDROID_HOME/build-tools/35.0.0/d8" "$RUNNER_TEMP/horizon-setup"
       - name: Confirm selected resource packs win over Relief
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'

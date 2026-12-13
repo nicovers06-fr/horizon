@@ -1,0 +1,143 @@
+package fr.nicovers06.horizonxr.setup;
+
+import android.app.NativeActivity;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** First-run UI only; the Rust host owns the world and the setup worker. */
+public final class SetupActivity extends NativeActivity {
+    private final AtomicInteger choice = new AtomicInteger();
+    private FrameLayout overlay;
+    private TextView status;
+    private Button start;
+    private Button cancel;
+    private ProgressBar progress;
+    private boolean running;
+    private final boolean french = "fr".equals(Locale.getDefault().getLanguage());
+
+    public void horizonShowSetup() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || overlay != null) return;
+            overlay = new FrameLayout(this);
+            overlay.setBackgroundColor(Color.rgb(17, 25, 30));
+            overlay.setClickable(true);
+            ScrollView scroll = new ScrollView(this);
+            FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(
+                    Math.min(getResources().getDisplayMetrics().widthPixels, dp(650)),
+                    ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+            overlay.addView(scroll, scrollParams);
+
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(26), dp(18), dp(26), dp(18));
+            scroll.addView(content);
+            content.addView(text("Horizon Solo", 28));
+            content.addView(text(french
+                    ? "Prépare le jeu sur cet appareil. Si tu as le droit d’utiliser les données de Minecraft Java 26.3, tu peux les récupérer depuis la source officielle. La préparation se fait ici, sans PC. Le pack de textures sélectionné est Relief."
+                    : "Set up the game on this device. If you have the right to use the Minecraft Java 26.3 data, you can get it from the official source. Setup runs here, without a PC. Relief is the selected texture pack.", 16));
+            content.addView(text(french
+                    ? "Tu as déjà un ZIP Horizon préparé ? Ouvre-le avec Horizon depuis l’application Fichiers. Une sauvegarde existante ne sera jamais remplacée."
+                    : "Already have a prepared Horizon ZIP? Open it with Horizon from the Files app. Existing saves are never replaced.", 14));
+            status = text("", 15);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            content.addView(status);
+            progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(100);
+            progress.setProgressTintList(ColorStateList.valueOf(0xff9ed7a7));
+            progress.setVisibility(View.GONE);
+            content.addView(progress);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.VERTICAL);
+            content.addView(actions);
+            start = new Button(this);
+            start.setText(french ? "Télécharger et préparer" : "Download and set up");
+            start.setOnClickListener(v -> {
+                if (running) return;
+                running = true;
+                showState(1, -1);
+                choice.set(1);
+            });
+            actions.addView(start);
+            cancel = new Button(this);
+            cancel.setText(french ? "Quitter" : "Exit");
+            cancel.setOnClickListener(v -> {
+                cancel.setEnabled(false);
+                if (running) {
+                    status.setText(french ? "Annulation en cours…" : "Cancelling…");
+                    choice.set(-1);
+                } else {
+                    choice.set(-2);
+                }
+            });
+            actions.addView(cancel);
+            addContentView(overlay, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            start.requestFocus();
+        });
+    }
+
+    /** Consume one UI event; reading this method never grants download consent. */
+    public int horizonSetupChoice() {
+        return choice.getAndSet(0);
+    }
+
+    public void horizonSetupState(int state, int percent) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && overlay != null) showState(state, percent);
+        });
+    }
+
+    public void horizonHideSetup() {
+        runOnUiThread(() -> {
+            if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+                ((ViewGroup) overlay.getParent()).removeView(overlay);
+            }
+            overlay = null;
+        });
+    }
+
+    private void showState(int state, int percent) {
+        running = state >= 1 && state <= 4;
+        start.setEnabled(!running);
+        cancel.setEnabled(true);
+        cancel.setText(running ? (french ? "Annuler" : "Cancel") : (french ? "Quitter" : "Exit"));
+        progress.setVisibility(running ? View.VISIBLE : View.GONE);
+        progress.setIndeterminate(percent < 0);
+        if (percent >= 0) progress.setProgress(percent);
+        switch (state) {
+            case 1: status.setText(french ? "Préparation de l’application…" : "Preparing the app…"); break;
+            case 2: status.setText(french ? "Téléchargement des données vérifiées…" : "Downloading verified data…"); break;
+            case 3: status.setText(french ? "Préparation du jeu sur cet appareil…" : "Preparing the game on this device…"); break;
+            case 4: status.setText(french ? "Vérification avant démarrage…" : "Checking before launch…"); break;
+            case 5: status.setText(french ? "Préparation annulée. Aucun monde n’a été remplacé."
+                    : "Setup cancelled. No world was replaced."); break;
+            default: status.setText(french ? "La préparation a échoué. Vérifie la connexion et l’espace disponible, puis réessaie."
+                    : "Setup failed. Check your connection and free space, then try again."); break;
+        }
+    }
+
+    private TextView text(String value, int size) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(Color.WHITE);
+        view.setPadding(0, 0, 0, dp(10));
+        return view;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

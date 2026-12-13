@@ -80,8 +80,8 @@ The optional Android payload has a versioned index of signed data assets.
 The staging reader streams them into the private scratch directory with
 size and path checks, and links only to Java libraries installed by Android.
 It never copies executables into writable storage and never publishes a world
-by itself. The first-run worker still needs to connect this step to resource
-preparation and then validate the completed world before atomic publication.
+by itself. The first-run worker prepares the resources and validates the
+result before publishing a new private slot.
 
 ### First-run worker (integration in progress)
 
@@ -91,8 +91,11 @@ resources in private scratch storage, and publishes only a completed slot.
 An existing slot is never replaced, even if it is incomplete. A developer
 APK without the kit still uses the existing prepared ZIP import.
 
-The worker is not called by the Android launch screen yet. The future
-launcher must offer a clear choice before acquiring authorized inputs, display
-progress, cancel on exit, and keep the import route. No downloaded data is
-put back into the APK. Building this module alone does not provide an
-installable or standalone first-run release.
+When there is no installed slot and no valid prepared ZIP was supplied,
+the first-run Activity offers a choice before acquiring data. It shows
+progress, supports cancel/retry and does not request any credentials. It
+preserves the OS ZIP opening route. Java builds only this first-run screen;
+the actual game host and both render paths remain Rust. The first-run build
+needs a host JDK (`javac`) and Android build tools (`d8`) in addition to the
+signed runtime and exporter inputs. No downloaded game data is put back into
+the APK. Phone and headset startup must be verified separately on hardware.

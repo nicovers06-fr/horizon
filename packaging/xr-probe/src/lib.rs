@@ -1511,6 +1511,12 @@ impl Controls {
     }
 }
 
+#[cfg(all(
+    target_os = "android",
+    feature = "horizon-live-solo",
+    horizon_first_run_payload
+))]
+mod android_first_run;
 #[cfg(all(unix, any(test, all(target_os = "android", horizon_first_run_payload))))]
 #[allow(
     dead_code,
@@ -1522,10 +1528,6 @@ mod first_run_payload;
     horizon_first_run_payload,
     any(target_os = "android", all(target_os = "linux", test))
 ))]
-#[allow(
-    dead_code,
-    reason = "The launcher consent screen will drive the worker"
-)]
 mod first_run_worker;
 
 #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
@@ -1567,6 +1569,13 @@ fn android_main(app: android_activity::AndroidApp) {
         xr::AndroidPlatformInfo::new(app.vm_as_ptr().cast(), app.activity_as_ptr().cast())
     };
     let mut destroyed = false;
+    #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+    let mut lifecycle = android_flat::LaunchLifecycle::default();
+    #[cfg(all(
+        feature = "horizon-mesh-probe",
+        not(all(feature = "horizon-live-solo", horizon_first_run_payload))
+    ))]
+    let lifecycle = android_flat::LaunchLifecycle::default();
     #[cfg(all(feature = "horizon-chunk-probe", not(feature = "horizon-live-solo")))]
     let save = app
         .internal_data_path()
@@ -1598,12 +1607,24 @@ fn android_main(app: android_activity::AndroidApp) {
                         android_preview::solo_bundle_fault(&app);
                     }
                 }
-                let root = root.join("horizon-solo");
-                horizon_game::SoloPaths::first_world(&root.join("resources"), &root, "fixture")
+                let slot = root.join("horizon-solo");
+                #[cfg(horizon_first_run_payload)]
+                if matches!(
+                    std::fs::symlink_metadata(&slot),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                ) {
+                    return android_first_run::prepare(&app, &root, &mut lifecycle);
+                }
+                horizon_game::SoloPaths::first_world(&slot.join("resources"), &slot, "fixture")
+                    .map(Some)
                     .context("prepared solo resources required; existing saves must be readable")
             });
         match paths {
-            Ok(paths) => (None, Some(LaunchPreview::Solo(paths)), false),
+            Ok(Some(paths)) => (None, Some(LaunchPreview::Solo(paths)), false),
+            Ok(None) => {
+                android_flat::finish(&app);
+                return;
+            }
             Err(error) => {
                 log::error!("Horizon solo: {error:#}");
                 android_preview::solo_launch_fault(&app);
@@ -1659,7 +1680,7 @@ fn android_main(app: android_activity::AndroidApp) {
     match android_flat::is_headset(&app) {
         Ok(false) => {
             trace("Android: selected phone renderer");
-            if let Err(error) = android_flat::run(&app, save, preview) {
+            if let Err(error) = android_flat::run(&app, lifecycle, save, preview) {
                 log::error!("Horizon Android 3D: {error:#}");
                 android_flat::finish(&app);
             }
@@ -1676,6 +1697,9 @@ fn android_main(app: android_activity::AndroidApp) {
     // Android lifecycle before talking to the immersive runtime; don't require
     // a flat Android window or Android focus for a compositor-owned surface.
     trace("Android: wait for activity resume");
+    #[cfg(feature = "horizon-mesh-probe")]
+    let mut resumed = lifecycle.resumed;
+    #[cfg(not(feature = "horizon-mesh-probe"))]
     let mut resumed = false;
     let resume_deadline = std::time::Instant::now() + FIRST_FRAME_TIMEOUT;
     while !resumed && !destroyed {

@@ -66,11 +66,15 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
     # Cargo runs this verifier for the host, never for the Android target.
     (cd "$top"; cargo +1.97.0 run --locked -p horizon-prepare --example stage_android_exporters \
       -- "$XR_VERIFIED_EXPORTER_RELEASE" "$work/exporters")
-    # Keep this visibly separate from the playable solo test APK. Neither the
-    # offline payload nor a successful build activates authentication/setup.
+    # Keep this test flavor distinct. Setup starts only after explicit consent
+    # on the device; Internet permission is included only in this flavor.
     sed -i -e 's/versionCode="45"/versionCode="46"/' \
       -e 's/versionName="0.30.0-dev"/versionName="0.30.1-payload-dev"/' \
-      -e 's/Horizon Solo (dev)/Horizon Solo (payload test)/' "$manifest"
+      -e 's/Horizon Solo (dev)/Horizon Solo (first-run test)/' \
+      -e 's/android:hasCode="false"/android:hasCode="true"/' \
+      -e 's/android:name="android.app.NativeActivity"/android:name="fr.nicovers06.horizonxr.setup.SetupActivity"/' \
+      -e '/<uses-sdk /a\    <uses-permission android:name="android.permission.INTERNET" />' "$manifest"
+    bash "$root/android/build-setup-ui.sh" "$platform" "$tools/d8" "$work/setup-ui"
     apk=horizon-xr-solo-payload-dev.apk
   fi
 elif [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
@@ -142,6 +146,8 @@ with zipfile.ZipFile(work / "base.apk", "a", compression=zipfile.ZIP_STORED) as 
     apk.write(work / "libopenxr_loader.so", "lib/arm64-v8a/libopenxr_loader.so")
     apk.write(target / "aarch64-linux-android/release/libhorizon_xr_probe.so", "lib/arm64-v8a/libhorizon_xr_probe.so")
     apk.write(work / "OpenXR-Loader-LICENSE.txt", "assets/licenses/OpenXR-Loader-LICENSE.txt")
+    if (work / "setup-ui/classes.dex").is_file():
+        apk.write(work / "setup-ui/classes.dex", "classes.dex")
     if (work / "relief.zip").is_file():
         with zipfile.ZipFile(work / "relief.zip") as relief:
             for name in relief.namelist():

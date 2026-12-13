@@ -108,8 +108,16 @@ pub(crate) fn finish(app: &AndroidApp) {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct LaunchLifecycle {
+    pub window: bool,
+    pub focused: bool,
+    pub resumed: bool,
+}
+
 pub(crate) fn run(
     app: &AndroidApp,
+    lifecycle: LaunchLifecycle,
     save: Option<std::path::PathBuf>,
     preview: Option<crate::LaunchPreview>,
 ) -> Result<()> {
@@ -144,9 +152,9 @@ pub(crate) fn run(
     let mut inv_pointer = None;
     let mut cursor = None;
     let mut renderer: Option<Renderer> = None;
-    let mut has_window = false;
-    let mut focused = false;
-    let mut resumed = false;
+    let mut has_window = lifecycle.window;
+    let mut focused = lifecycle.focused;
+    let mut resumed = lifecycle.resumed;
     let mut destroyed = false;
     let mut yaw = 0.0_f32;
     let mut pitch = -0.15_f32;
