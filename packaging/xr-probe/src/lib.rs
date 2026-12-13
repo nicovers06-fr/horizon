@@ -134,6 +134,8 @@ mod canonical_mesh;
 mod live_solo;
 #[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
 mod solo_bundle;
+#[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
+mod solo_slot;
 
 /// Distinguish an ordinary preview from a private playable copy at launch.
 #[cfg(feature = "horizon-mesh-probe")]

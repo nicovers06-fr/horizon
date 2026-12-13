@@ -1,10 +1,9 @@
 //! One-time installation of user-supplied prepared resources and a private
 //! copy of a world from an OS-granted stream. Never replace a live slot.
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use zip::ZipArchive;
 
 const MARKER: &str = "horizon-solo.txt";
@@ -14,52 +13,29 @@ const UNPACKED_BYTES: u64 = 1536 << 20;
 const FILE_BYTES: u64 = 512 << 20;
 const MAX_ENTRIES: usize = 96_000;
 
-struct Stage(PathBuf);
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 pub(crate) fn install(
     source: impl Read,
     app_private: &Path,
     validate: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    let dest = app_private.join("horizon-solo");
-    ensure!(
-        matches!(fs::symlink_metadata(&dest), Err(e) if e.kind() == io::ErrorKind::NotFound),
-        "a private solo slot already exists; it was not replaced"
-    );
-    let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let path = app_private.join(format!(
-        ".horizon-solo-import-{:032x}",
-        u128::from_le_bytes(random)
-    ));
-    fs::create_dir(&path)?;
-    let stage = Stage(path);
-    let work = stage.0.join("world");
-    fs::create_dir(&work)?;
-
+    let slot = super::solo_slot::SoloSlot::new(app_private)?;
+    let work = slot.ready();
     // Android ContentProviders may supply a stream without seeking. Keep the
     // input on disk; never allocate a buffer the size of the ZIP.
     let mut archive = OpenOptions::new()
         .create_new(true)
         .read(true)
         .write(true)
-        .open(stage.0.join("incoming.zip"))?;
+        .open(slot.scratch().join("incoming.zip"))?;
     let n = io::copy(&mut source.take(ZIP_BYTES + 1), &mut archive)?;
     ensure!(
         n <= ZIP_BYTES,
         "solo archive exceeds the compressed size limit"
     );
     archive.seek(SeekFrom::Start(0))?;
-    extract(archive, &work)?;
-    validate(&work)?;
-    renameat_with(CWD, &work, CWD, dest, RenameFlags::NOREPLACE)
-        .context("publish private solo slot without replacing an existing save")?;
+    extract(archive, work)?;
+    validate(work)?;
+    slot.publish()?;
     Ok(())
 }
 
@@ -151,6 +127,15 @@ fn extract(file: File, output: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};
+    use std::path::PathBuf;
+
+    struct Stage(PathBuf);
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
