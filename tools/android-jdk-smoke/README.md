@@ -50,3 +50,17 @@ and license notices. Native ELF files belong only in the APK's
 notices and empty link markers. The diagnostic builder uses this exact layout.
 Staging does not acquire or package any Minecraft files and does not enable
 account sign-in or first-run preparation in the game.
+
+For the exporter's side of the setup payload, pass a trusted release tree whose
+`exporters/` was built by `horizon-prepare compile-exporters` from the exact
+pinned inputs (only its `client/`, `server/` and `manifest.json`). Stage with:
+
+```sh
+cargo run --locked -p horizon-prepare --example stage_android_exporters -- \
+  VERIFIED_RELEASE NEW_DIRECTORY
+```
+
+This output contains only Horizon's original sources and verified classes,
+the preparer's compiler identity and `research-lock.json`. It includes no
+game jars, assets, saves, tokens or download cache. The helper is an offline
+packaging step, not an APK, a release or a substitute for launcher entitlement.
