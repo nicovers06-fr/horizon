@@ -7,6 +7,7 @@ on:
       - ".github/workflows/xr-solo-first-run-apk.yml"
       - "tools/android-jdk-smoke/stage-jvm.sh"
       - "packaging/xr-probe/android/**"
+      - "research-lock.json"
   workflow_dispatch:
 
 permissions:
@@ -71,6 +72,16 @@ jobs:
           data=$(mktemp -d "$RUNNER_TEMP/solo-exporter-inputs.XXXXXXXX")
           trap 'rm -rf -- "$data" .local exporters' EXIT
           python3 tools/android-jdk-smoke/fetch-core.py "$data"
+          # Exercise the actual in-app acquisition planner against both pinned
+          # metadata files without retaining official assets in artifacts.
+          curl -fSs --proto '=https' --max-time 30 \
+            'https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json' \
+            -o "$data/first-run-version.json"
+          curl -fSs --proto '=https' --max-time 30 \
+            'https://piston-meta.mojang.com/v1/packages/e787e8afd149a4cefa89d341b91f5aed8f5d93a0/34.json' \
+            -o "$data/first-run-asset-index.json"
+          cargo +1.97.0 run --locked -p horizon-prepare --example official_input_plan -- \
+            research-lock.json "$data/first-run-version.json" "$data/first-run-asset-index.json"
           cargo +1.97.0 run --locked -p horizon-prepare --bin horizon-prepare -- \
             --prepare --root "$PWD" --minecraft-dir "$data/minecraft" --server-jar "$data/server.jar" \
             --output "$data/prepared"
