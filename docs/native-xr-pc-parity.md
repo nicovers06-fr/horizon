@@ -1,0 +1,33 @@
+# Horizon PC parity on Android and standalone XR
+
+The reference is the Horizon desktop client at the same game and protocol
+version. Keep Android touch, Android OpenXR and Linux ARM64/OpenXR as native
+front ends of the same game. Controls and presentation may change for the
+device; they must not replace the game rules.
+
+The current solo APK is a developer fixture: it opens a prepared private
+copy, renders a bounded palette and uses a preselected inventory slot. Its
+demo siblings' saves, crafting UI and block catalogue are not evidence of
+parity. Do not remove the working demonstration or present it as the final
+port.
+
+| Area | Desktop path to share | Acceptance on the port |
+| --- | --- | --- |
+| First setup | Horizon's own preparation of a legitimately obtained copy of the exact Java Edition version | Obtain only authorized base data, keep it out of Git and the APK, make transfer and setup usable without the player's PC, then prove a fresh launch in airplane mode after setup. Fail with an actionable error if preparation is absent or mismatched. |
+| Worlds | Desktop world list, create/open requests, integrated Rust server, Anvil saves and migrations | Create and reopen a normal world; keep original imports untouched; move across chunk boundaries, change blocks, visit a second dimension, quit and verify persisted changes and player state. |
+| Rendering | Horizon model, texture, entity, light and chunk loaders | Render normal and modded states from the server identity. Replace the developer palette adapter; show the same blocks, items, textures and models in phone and stereo XR. No silent substitution. |
+| Play and UI | Desktop player, inventory, crafting and interaction protocol | Equip from the real inventory, craft, place, mine, fight or interact, and recover the same results after restart. Adapt layout, hit tests and input, not rules. |
+| Mods: content | Desktop `horizon-mods` discovery, manifest, dependency and reload handling | Install and disable the same content package on Android without a separate catalogue; verify its recipe and block appear and persist; reject unsupported or conflicting packages without corrupting the world. |
+| Mods: Wasm | Desktop sandbox, capability checks and mod API | Import a compatible prebuilt `mod.wasm` without a compiler on-device, exercise a hook, and verify default-off and disable behaviour. |
+| Mods: native Rust | Desktop native build and exact build compatibility checks | Build a permitted native mod for the target, verify the exact engine/API match, and expose its unsupported-platform reason when it cannot run. Never try to load a desktop DLL on ARM64. |
+| Multiplayer and desktop services | Desktop protocol and account boundaries | Separate local and network paths; verify compatible servers, reconnect, configuration and mod negotiation before making parity claims. |
+| Playability | Existing desktop gameplay plus device-appropriate input and rendering | Check touch on a phone, controllers on Quest/PICO and Linux ARM64 on Steam Frame; record actual runtime and device separately from CI. |
+
+Use the [embedded solo smoke test](native-solo-host.md#headless-smoke-entry-point)
+for the first authoritative server and persistence check. Extend it with an
+isolated fixture using an original test content mod; pass the same fixture
+through the desktop client and both Android modes. Continue through the
+remaining features without making an isolated demo a release gate for
+unrelated code. Java mod compatibility, where the PC installation opts
+into a separate bridge, is a distinct verification item, not an outcome
+implied by support for Horizon mods. See the [Horizon mod guide](modding/src/start/installing.md).
