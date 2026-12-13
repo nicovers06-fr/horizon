@@ -33,6 +33,73 @@ pub struct SoloEngine {
     language: Arc<Language>,
 }
 
+/// Read-only PC geometry for an alternate display of the same block registry.
+pub struct SoloGeometry {
+    resources: Arc<Resources>,
+    pack: PackResources,
+}
+
+impl SoloGeometry {
+    pub fn outline(
+        &self,
+        id: horizon_world::registry::BlockStateId,
+        position: [i32; 3],
+    ) -> Vec<horizon_core::geometry::Aabb> {
+        use horizon_core::geometry::{Aabb, Vec3};
+        use horizon_world::collision_context::EntityContextKind;
+        let facts = self.resources.facts().get(id);
+        let offset = if facts.outline_offset {
+            self.pack
+                .context
+                .tables
+                .offset(id, position[0], position[2])
+                .unwrap_or([0.; 3])
+        } else {
+            [0.; 3]
+        };
+        let offset = Vec3::new(offset[0], offset[1], offset[2]);
+        let cached = self.resources.collision().cached_shapes();
+        if let Some(shape) = cached.context_outline_shape(id, EntityContextKind::Player) {
+            return shape.boxes().iter().map(|b| b.move_by(offset)).collect();
+        }
+        facts
+            .outline
+            .iter()
+            .map(|b| {
+                Aabb::new(Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5])).move_by(offset)
+            })
+            .collect()
+    }
+
+    /// Cached physical bounds, not render or selection bounds. None leaves a
+    /// context-dependent solid for the caller's conservative fallback.
+    pub fn collision(
+        &self,
+        id: horizon_world::registry::BlockStateId,
+    ) -> Option<&[horizon_core::geometry::Aabb]> {
+        use horizon_world::collision_context::EntityContextKind;
+        let collision = self.resources.collision();
+        if !collision.may_collide(id) {
+            return Some(&[]);
+        }
+        let cached = collision.cached_shapes();
+        cached
+            .cached_shape(id)
+            .ok()
+            .flatten()
+            .or_else(|| cached.context_collision_shape(id, EntityContextKind::Player))
+            .map(|shape| shape.boxes())
+    }
+
+    /// Nominal hand mining time. The server still checks tools, status and reach.
+    pub fn hand_mining_ticks(&self, id: horizon_world::registry::BlockStateId) -> Option<u32> {
+        let facts = self.resources.facts().get(id);
+        let divisor = if facts.requires_tool { 100. } else { 30. };
+        (facts.hardness.is_finite() && facts.hardness >= 0.)
+            .then(|| (facts.hardness * divisor).ceil() as u32)
+    }
+}
+
 /// A local-only server session. Dropping it requests stop and joins the
 /// server thread, so the caller should close it off the render/UI thread.
 pub struct SoloSession {
@@ -219,6 +286,13 @@ impl SoloEngine {
     /// The canonical block states behind the local server's chunk packets.
     pub fn block_registry(&self) -> &'static BlockRegistry {
         self.pack.assets.registry
+    }
+
+    pub fn geometry(&self) -> SoloGeometry {
+        SoloGeometry {
+            resources: self.resources.clone(),
+            pack: self.pack.clone(),
+        }
     }
 
     /// Bake the desktop block models and atlas over the registry that owns

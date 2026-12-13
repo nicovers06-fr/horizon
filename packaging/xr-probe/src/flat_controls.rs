@@ -101,6 +101,7 @@ pub(crate) struct Controls {
     pub(crate) axes: [Vec2; 2],
     actions: [bool; 4],
     jump: bool,
+    break_contact: Option<i32>,
 }
 
 impl Controls {
@@ -117,13 +118,16 @@ impl Controls {
     }
 
     pub(crate) fn down(&mut self, layout: &Layout, id: i32, pos: Vec2) {
-        if let Some((i, _)) = layout
+        if let Some((i, (action, _))) = layout
             .buttons
             .iter()
             .enumerate()
             .find(|(_, (_, at))| at.distance(pos) <= layout.button_radius() * 1.15)
         {
             self.actions[i] = true;
+            if *action == Action::Break && self.break_contact.is_none() {
+                self.break_contact = Some(id);
+            }
         } else {
             let i = usize::from(pos.x >= layout.size.x * 0.5);
             if self.contacts[i].is_none() {
@@ -155,7 +159,14 @@ impl Controls {
         self.axes[i] = Vec2::new(unit.x, -unit.y) * strength;
     }
 
+    pub(crate) fn break_held(&self) -> bool {
+        self.break_contact.is_some()
+    }
+
     pub(crate) fn up(&mut self, id: i32) {
+        if self.break_contact == Some(id) {
+            self.break_contact = None;
+        }
         if let Some(i) = self
             .contacts
             .iter()
@@ -186,6 +197,18 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holding_minus_survives_consuming_the_edge_and_stops_on_release() {
+        let l = Layout::new(1920, 1080, 320);
+        let mut c = Controls::default();
+        c.down(&l, 7, l.buttons[1].1);
+        assert!(c.take_actions()[1] && c.break_held());
+        c.up(8);
+        assert!(c.break_held());
+        c.up(7);
+        assert!(!c.break_held());
+    }
 
     #[test]
     fn solo_jump_target_is_distinct_and_edge_triggered() {

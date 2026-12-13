@@ -358,6 +358,18 @@ impl SoloPlay {
     /// Begin mining a visible block. The server decides whether the first
     /// action is enough (creative mode) and owns the resulting update.
     pub fn start_destroy_main_hand(&mut self, block: [i32; 3], face: [i32; 3]) -> Result<i32> {
+        self.send_mining_action(0, block, face)
+    }
+
+    pub fn finish_destroy_main_hand(&mut self, block: [i32; 3], face: [i32; 3]) -> Result<i32> {
+        self.send_mining_action(3, block, face)
+    }
+
+    pub fn abort_destroy_main_hand(&mut self, block: [i32; 3], face: [i32; 3]) -> Result<i32> {
+        self.send_mining_action(2, block, face)
+    }
+
+    fn send_mining_action(&mut self, action: i32, block: [i32; 3], face: [i32; 3]) -> Result<i32> {
         if !self.playable()
             || self.replica.as_ref().and_then(|v| v.block(block)).is_none()
             || ![
@@ -375,11 +387,12 @@ impl SoloPlay {
             .sequence
             .checked_add(1)
             .ok_or("solo input sequence exhausted")?;
-        self.send(block_input::start_destroy(
-            block,
-            block_input::face_direction(face),
-            self.sequence,
-        ));
+        self.send(S::PlayerAction(play::PlayerAction {
+            action,
+            pos: block,
+            direction: block_input::face_direction(face),
+            sequence: self.sequence,
+        }));
         Ok(self.sequence)
     }
 

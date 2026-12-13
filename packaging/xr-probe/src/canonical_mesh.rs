@@ -23,13 +23,20 @@ fn neighbor(p: [i32; 3], dir: Direction) -> [i32; 3] {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Mesh {
+    pub(crate) solid: Vec<u8>,
+    pub(crate) translucent: Vec<u8>,
+}
+
 pub(crate) fn mesh(
     assets: &RenderAssets,
     base: [i32; 3],
     [xs, ys, zs]: [RangeInclusive<i32>; 3],
     state: impl Fn([i32; 3]) -> Option<BlockStateId>,
-) -> Result<Vec<u8>> {
-    let mut vertices = Vec::new();
+) -> Result<Mesh> {
+    let mut solid = Vec::new();
+    let mut translucent = Vec::new();
     let mut models = Vec::new();
     let mut adjoining = Vec::new();
     let at = |p: [i32; 3]| {
@@ -50,11 +57,6 @@ pub(crate) fn mesh(
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
                 for model in &models {
                     for face in &model.faces {
-                        // This pass carries the real opaque and alpha-cutout
-                        // sprites. Sorted fractional blending is not wired yet.
-                        if face.translucent {
-                            continue;
-                        }
                         if let Some(direction) = face.quad.cull {
                             let next = neighbor(p, direction);
                             if let Some(id) = state(next) {
@@ -64,7 +66,11 @@ pub(crate) fn mesh(
                                     .map_err(|error| anyhow::anyhow!("{error}"))?;
                                 if adjoining.len() == 1
                                     && adjoining[0].cube.is_some()
-                                    && adjoining[0].faces.iter().all(|face| face.opaque)
+                                    && !adjoining[0].faces.is_empty()
+                                    && adjoining[0]
+                                        .faces
+                                        .iter()
+                                        .all(|face| face.opaque && !face.translucent)
                                 {
                                     continue;
                                 }
@@ -107,6 +113,11 @@ pub(crate) fn mesh(
                             let pos = std::array::from_fn(|i| {
                                 (p[i] as f32 + face.quad.positions[corner][i]) * BLOCK
                             });
+                            let vertices = if face.translucent {
+                                &mut translucent
+                            } else {
+                                &mut solid
+                            };
                             vertices.push(TerrainVertex::packed_uv(
                                 pos,
                                 face.uv_fixed[corner],
@@ -121,7 +132,11 @@ pub(crate) fn mesh(
         }
     }
 
-    let bytes: &[u8] = bytemuck::cast_slice(&vertices);
-    u32::try_from(vertices.len()).context("Horizon solo mesh exceeds the draw limit")?;
-    Ok(bytes.to_vec())
+    u32::try_from(solid.len()).context("Horizon solo solid mesh exceeds the draw limit")?;
+    u32::try_from(translucent.len())
+        .context("Horizon solo translucent mesh exceeds the draw limit")?;
+    Ok(Mesh {
+        solid: bytemuck::cast_slice(&solid).to_vec(),
+        translucent: bytemuck::cast_slice(&translucent).to_vec(),
+    })
 }

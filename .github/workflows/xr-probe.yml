@@ -123,6 +123,7 @@ jobs:
           cargo +1.95.0 test --locked --features horizon-world-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-chunk-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           cargo +1.95.0 test --locked --features horizon-mesh-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-mesh-probe terrain_shader_samples_a_sprite_after_the_first_array -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
           if grep -Eq 'Validation Error|VUID-' "$RUNNER_TEMP/xr-vulkan.log"; then exit 1; fi
   packages:
     runs-on: ubuntu-24.04

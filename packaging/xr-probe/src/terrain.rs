@@ -25,6 +25,16 @@ pub(crate) struct Terrain {
     sprite_width: u32,
     #[cfg(feature = "horizon-live-solo")]
     catalog: Option<std::sync::Arc<horizon_game::RenderAssets>>,
+    #[cfg(any(test, feature = "horizon-live-solo"))]
+    transparent: Option<Transparent>,
+}
+
+#[cfg(any(test, feature = "horizon-live-solo"))]
+struct Transparent {
+    pipeline: wgpu::RenderPipeline,
+    group: wgpu::BindGroup,
+    mesh: Option<wgpu::Buffer>,
+    count: u32,
 }
 
 impl Terrain {
@@ -67,12 +77,48 @@ impl Terrain {
             ("HDR_WRITE_LIGHT", 1.),
             ("FRAME_LINEAR", if format.is_srgb() { 1. } else { 0. }),
         ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let bindings: Vec<_> = (0..=12)
+            .map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: match binding {
+                    0 => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    2 | 4 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    _ => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: if binding == 3 || binding == 12 {
+                            wgpu::TextureViewDimension::D2
+                        } else {
+                            wgpu::TextureViewDimension::D2Array
+                        },
+                        multisampled: false,
+                    },
+                },
+                count: None,
+            })
+            .collect();
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(LABEL),
-            layout: None,
+            entries: &bindings,
+        });
+        let terrain_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(LABEL),
+            bind_group_layouts: &[Some(&texture_layout)],
+            immediate_size: 0,
+        });
+        let make_pipeline = |translucent: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(LABEL),
+            layout: Some(&terrain_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_terrain_opaque"),
+                // The opaque vertex entry point silently drops every cutout
+                // face before the fragment shader could shade it.
+                entry_point: Some(if cutout || translucent { "vs_terrain" } else { "vs_terrain_opaque" }),
                 compilation_options: Default::default(),
                 // Same storage order as Horizon's 24-byte TerrainVertex.
                 buffers: &[
@@ -92,20 +138,25 @@ impl Terrain {
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
-            depth_stencil: Some(depth_state(true)),
+            depth_stencil: Some(depth_state(!translucent)),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if cutout { "fs_solid" } else { "fs_opaque" }),
+                entry_point: Some(if translucent { "fs_translucent" } else if cutout { "fs_solid" } else { "fs_opaque" }),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
                 },
-                targets: &[Some(format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format, blend: translucent.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
-        });
+        })
+        };
+        let pipeline = make_pipeline(false);
         let rgba = |label: &str, width, height, layers, data: &[u8]| {
             let size = wgpu::Extent3d {
                 width,
@@ -255,8 +306,23 @@ impl Terrain {
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(LABEL),
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &texture_layout,
             entries: &entries,
+        });
+        #[cfg(any(test, feature = "horizon-live-solo"))]
+        let transparent = cutout.then(|| {
+            let pipeline = make_pipeline(true);
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Horizon Solo translucent terrain"),
+                layout: &texture_layout,
+                entries: &entries,
+            });
+            Transparent {
+                pipeline,
+                group,
+                mesh: None,
+                count: 0,
+            }
         });
         let bytes = mesh();
         let count = u32::try_from(bytes.len() / 24).expect("fixture size");
@@ -275,6 +341,8 @@ impl Terrain {
             sprite_width: width,
             #[cfg(feature = "horizon-live-solo")]
             catalog: None,
+            #[cfg(any(test, feature = "horizon-live-solo"))]
+            transparent,
         }
     }
 
@@ -326,11 +394,24 @@ impl Terrain {
                     );
                     self.catalog = Some(catalog.clone());
                 }
+                let mesh = live.mesh()?;
+                self.replace_mesh(device, &mesh.solid);
+                if let Some(pass) = &mut self.transparent {
+                    pass.count = u32::try_from(mesh.translucent.len() / 24)?;
+                    pass.mesh = (pass.count != 0).then(|| {
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Horizon Solo translucent mesh"),
+                            contents: &mesh.translucent,
+                            usage: wgpu::BufferUsages::VERTEX,
+                        })
+                    });
+                }
+                return Ok(());
             } else if self.catalog.is_some() {
                 *self = Self::new(device, _queue, _format);
             }
         }
-        let bytes = scene.draw_mesh()?;
+        let bytes = scene.mesh();
         self.replace_mesh(device, &bytes);
         Ok(())
     }
@@ -353,15 +434,25 @@ impl Terrain {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        // A live world has no mesh until its first authoritative column arrives.
-        if self.count == 0 {
-            return;
+        if self.count != 0 {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.group, &[]);
+            pass.set_vertex_buffer(0, self.mesh.slice(..));
+            pass.set_vertex_buffer(1, self.origin.slice(..));
+            pass.draw(0..self.count, 0..1);
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group, &[]);
-        pass.set_vertex_buffer(0, self.mesh.slice(..));
-        pass.set_vertex_buffer(1, self.origin.slice(..));
-        pass.draw(0..self.count, 0..1);
+        // Render after the opaque depth pass. Fractional faces are not yet
+        // sorted per eye, but no longer disappear from the Solo terrain.
+        #[cfg(any(test, feature = "horizon-live-solo"))]
+        if let Some(layer) = &self.transparent
+            && let Some(mesh) = &layer.mesh
+        {
+            pass.set_pipeline(&layer.pipeline);
+            pass.set_bind_group(0, &layer.group, &[]);
+            pass.set_vertex_buffer(0, mesh.slice(..));
+            pass.set_vertex_buffer(1, self.origin.slice(..));
+            pass.draw(0..layer.count, 0..1);
+        }
     }
 }
 
@@ -652,6 +743,14 @@ mod sampled_sprite_banks {
     #[test]
     #[ignore = "requires a Vulkan device, e.g. lavapipe"]
     fn terrain_shader_samples_a_sprite_after_the_first_array() {
+        for (flag, alpha, translucent) in
+            [(OPAQUE_LAYER, 255, false), (0, 255, false), (0, 128, true)]
+        {
+            sample_sprite(flag, alpha, translucent);
+        }
+    }
+
+    fn sample_sprite(flag: u16, alpha: u8, translucent: bool) {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -670,12 +769,27 @@ mod sampled_sprite_banks {
         for rgba in pixels.chunks_exact_mut(4) {
             rgba.copy_from_slice(&[255, 0, 0, 255]);
         }
-        pixels[256 * 4..].copy_from_slice(&[0, 255, 0, 255]);
+        pixels[256 * 4..].copy_from_slice(&[0, 255, 0, alpha]);
         let mut terrain =
             Terrain::with_sprites(&device, &queue, format, 1, 257, &pixels, 256, true);
         let vertices = [[-0.8, -0.8, 0.3], [0.8, -0.8, 0.3], [0.0, 0.8, 0.3]]
-            .map(|pos| TerrainVertex::new(pos, [0.5; 2], 256 | OPAQUE_LAYER, u32::MAX, 240));
-        terrain.replace_mesh(&device, bytemuck::cast_slice(&vertices));
+            .map(|pos| TerrainVertex::new(pos, [0.5; 2], 256 | flag, u32::MAX, 240));
+        let bytes = bytemuck::cast_slice(&vertices);
+        terrain.replace_mesh(&device, if translucent { &[] } else { bytes });
+        if translucent {
+            let layer = terrain
+                .transparent
+                .as_mut()
+                .expect("fractional terrain pipeline");
+            layer.count = 3;
+            layer.mesh = Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            );
+        }
         terrain.stage(&queue, Mat4::IDENTITY, Vec3::ZERO, Vec3::ZERO);
         let size = wgpu::Extent3d {
             width: 64,
@@ -747,9 +861,10 @@ mod sampled_sprite_banks {
         rx.recv().unwrap().unwrap();
         let bytes = slice.get_mapped_range().unwrap();
         let center = &bytes[(16 * 64 + 32) * 4..][..4];
+        let green = if translucent { 105..=155 } else { 201..=255 }.contains(&center[1]);
         assert!(
-            center[1] > 200 && center[0] < 20 && center[2] < 20,
-            "expected the green sprite in the second bank, got {center:?}"
+            green && center[0] < 20 && center[2] < 20,
+            "expected visible green sprite (flag {flag}, alpha {alpha}), got {center:?}"
         );
     }
 }

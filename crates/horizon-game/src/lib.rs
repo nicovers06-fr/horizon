@@ -71,7 +71,7 @@ pub use horizon_guest_stack::run_main;
 pub use horizon_guest_stack::spawn as spawn_solo_worker;
 
 pub use horizon_client::assets::RenderAssets;
-pub use horizon_client::game::embedded_solo::{SoloEngine, SoloSession};
+pub use horizon_client::game::embedded_solo::{SoloEngine, SoloGeometry, SoloSession};
 pub use horizon_client::game::solo_play::{SoloHit, SoloPlay, SoloPose, SoloReplica};
 pub use horizon_client::solo_paths::SoloPaths;
 

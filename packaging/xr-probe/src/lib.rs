@@ -752,6 +752,8 @@ fn run_traced(
             {
                 inventory.cycle();
             }
+            #[cfg(feature = "horizon-live-solo")]
+            let mut solo_guide = None;
             #[cfg(feature = "horizon-world-probe")]
             let (tracking, highlight) = {
                 let left = math::pose(eyes_now[0].pose);
@@ -844,6 +846,28 @@ fn run_traced(
                 let hit = |arena: &world::Arena| {
                     aim.and_then(|m| arena.hit(m.w_axis.truncate(), -m.z_axis.truncate()))
                 };
+                #[cfg(feature = "horizon-live-solo")]
+                if arena.is_live()
+                    && focused
+                    && !paused
+                    && !pause_changed
+                    && let Some(ray) = aim
+                    && let Some(dir) = (-ray.z_axis.truncate()).try_normalize()
+                {
+                    let origin = ray.w_axis.truncate();
+                    let distance = arena
+                        .trace_hit(origin, dir)
+                        .map_or(0.65, |(_, point)| origin.distance(point))
+                        .max(0.04);
+                    solo_guide = Some(Cube {
+                        model: Mat4::from_scale_rotation_translation(
+                            Vec3::new(0.004, 0.004, distance),
+                            glam::Quat::from_rotation_arc(Vec3::Z, dir),
+                            origin + dir * (distance * 0.5),
+                        ),
+                        color: [0.38, 0.89, 1., 1.],
+                    });
+                }
                 // Both hands use the same visible right-hand aim. In a one-controller
                 // profile the available aim is used instead.
                 let can_edit = focused;
@@ -863,6 +887,10 @@ fn run_traced(
                     } else if arena.is_live() {
                         // This slice uses the real player's selected slot,
                         // not the unrelated demo wrist inventory.
+                        if !block_edit_ready && hands.iter().all(|h| !h.pressed) {
+                            block_edit_ready = true;
+                        }
+                        can_edit &= block_edit_ready;
                     } else if inventory.open {
                         let wrist = hands[0].pose.and_then(|grip| {
                             inventory::Wrist::from_grip(tracking * math::pose(grip), world_head)
@@ -932,9 +960,19 @@ fn run_traced(
                     can_edit
                 };
                 let [place, remove] = player.edit_edges([hands[0].pressed, hands[1].pressed]);
+                #[cfg(feature = "horizon-live-solo")]
+                if arena.is_live() {
+                    let mine = if can_edit && hands[1].pressed && !hands[0].pressed {
+                        aim.map(|ray| (ray.w_axis.truncate(), -ray.z_axis.truncate()))
+                    } else {
+                        None
+                    };
+                    arena.mine_live(mine, player.live_contact().0)?;
+                }
                 #[cfg(feature = "horizon-mesh-probe")]
                 if can_edit
                     && place != remove
+                    && (place || !arena.is_live())
                     && let Some(ray) = aim
                     && arena.edit_from_ray(
                         ray.w_axis.truncate(),
@@ -955,7 +993,9 @@ fn run_traced(
                 }
                 let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
                 #[cfg(feature = "horizon-mesh-probe")]
-                let highlight = if inventory.block() == Some(build_palette::Block::OakLog) {
+                let highlight = if !arena.is_live()
+                    && inventory.block() == Some(build_palette::Block::OakLog)
+                {
                     hit(&arena).as_ref().and_then(|h| arena.selection(h))
                 } else {
                     highlight
@@ -1012,6 +1052,15 @@ fn run_traced(
                 #[cfg(feature = "horizon-world-probe")]
                 if let Some(outline) = highlight {
                     cubes.push(outline);
+                }
+                #[cfg(feature = "horizon-live-solo")]
+                if let Some(guide) = solo_guide.as_ref()
+                    && cubes.len() < 6
+                {
+                    cubes.push(Cube {
+                        model: guide.model,
+                        color: guide.color,
+                    });
                 }
                 #[cfg(feature = "horizon-chunk-probe")]
                 for marker in 0..storage_fault {

@@ -208,6 +208,19 @@ impl Arena {
     }
 
     #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn mine_live(
+        &mut self,
+        aim: Option<(Vec3, Vec3)>,
+        grounded: bool,
+    ) -> anyhow::Result<()> {
+        let target = aim.and_then(|(origin, direction)| self.hit(origin, direction));
+        if let Some(live) = &mut self.live {
+            live.mine(target, grounded)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "horizon-live-solo")]
     pub(crate) fn update_live(&mut self) -> anyhow::Result<(bool, Option<Vec3>)> {
         let Some(live) = &mut self.live else {
             return Ok((false, None));
@@ -330,14 +343,6 @@ impl Arena {
                 |p| self.voxel(p),
             )
         }
-    }
-
-    pub(crate) fn draw_mesh(&self) -> anyhow::Result<Vec<u8>> {
-        #[cfg(feature = "horizon-live-solo")]
-        if let Some(live) = &self.live {
-            return live.mesh();
-        }
-        Ok(self.mesh())
     }
 
     pub(crate) fn voxel(&self, p @ [x, y, z]: [i32; 3]) -> Option<u16> {
@@ -478,6 +483,10 @@ impl Arena {
     }
 
     pub(crate) fn highlight(&self, cell: [i32; 3]) -> Option<crate::vulkan::Cube> {
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &self.live {
+            return live.highlight(cell);
+        }
         let _material = self.voxel(cell)?;
         let center = Self::center(cell);
         let full = Vec3::splat(BLOCK);
@@ -543,6 +552,10 @@ impl Arena {
     }
 
     pub(crate) fn trace_hit(&self, origin: Vec3, ray: Vec3) -> Option<(Hit, Vec3)> {
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &self.live {
+            return live.cast(origin, ray);
+        }
         let ray = ray.try_normalize()?;
         // The editable arena also contains partial blocks.
         let shaped = cfg!(feature = "horizon-mesh-probe");
@@ -842,6 +855,14 @@ impl PlacementFace {
 }
 #[cfg(feature = "horizon-mesh-probe")]
 impl Hit {
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn from_face(cell: [i32; 3], normal: [i32; 3]) -> Self {
+        Self {
+            cell,
+            prior: Some(std::array::from_fn(|i| cell[i] + normal[i])),
+        }
+    }
+
     pub(crate) fn placement_face(&self) -> Option<PlacementFace> {
         let prior = self.prior?;
         let delta: [i32; 3] = std::array::from_fn(|i| prior[i] - self.cell[i]);
@@ -976,7 +997,7 @@ impl Player {
             let feet = self.live_feet(position);
             let accepted = self
                 .live_motion
-                .advance(feet, delta, dt, _jump, |p| live.solid_half(p));
+                .advance(feet, delta, dt, _jump, |lo, hi| live.occupancy(lo, hi));
             self.offset += accepted;
             self.live_feet_y += accepted.y;
             return;

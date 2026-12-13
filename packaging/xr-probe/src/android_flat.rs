@@ -397,10 +397,18 @@ pub(crate) fn run(
         if let Some(block) = block {
             scene.select_build_block(block);
         }
+        #[cfg(feature = "horizon-live-solo")]
+        if scene.is_live() {
+            let mine =
+                (!inventory.open && !paused && !pause_changed && !place && controls.break_held())
+                    .then_some((eye, forward));
+            scene.mine_live(mine, player.live_contact().0)?;
+        }
         let old_save_fault = scene.demo_save_fault();
         if !inventory.open
             && !paused
             && place != remove
+            && (place || !scene.is_live())
             && (!place || block.is_some() || scene.is_live())
         {
             dirty |= scene.edit_from_ray(eye, forward, place, eye)?;

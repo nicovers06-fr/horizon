@@ -67,8 +67,8 @@ Sur téléphone, **valider** signifie toucher l’élément. Sur les trois casqu
 ## Essai développeur avec le vrai moteur solo
 
 Cet essai distinct n'est pas la démo ci-dessus. Il utilise un petit monde
-créatif préparé et sa copie privée. Sur téléphone, **↑** au-dessus de **−** fait sauter lorsque le personnage est au sol. **+ / −** sur téléphone et les gâchettes
-gauche / droite en VR envoient la pose / casse au serveur. Les joysticks
+local et sa sauvegarde privée. Sur téléphone, **↑** au-dessus de **−** fait sauter lorsque le personnage est au sol. **+ / −** sur téléphone et les gâchettes
+gauche / droite en VR envoient la pose / casse au serveur. Le rayon bleu de la manette droite montre la direction visée. En survie, garde **−** ou la **gâchette droite** enfoncée en visant le même bloc pour miner ; relâcher avant la fin annule. Pour poser, la case sélectionnée doit contenir un bloc. Les joysticks
 gardent la visée et les déplacements habituels ; le bloc utilisé vient de
 la case déjà sélectionnée dans la sauvegarde. Le sac, la barre rapide, le
 changement de terrain et les commandes de recentrage de la démo ne

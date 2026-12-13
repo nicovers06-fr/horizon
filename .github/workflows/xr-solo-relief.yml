@@ -91,6 +91,7 @@ jobs:
         run: |
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::startup_tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::coords::tests
+          cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::geometry_tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib solo_motion::tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib solo_android_slot::tests
       - name: Confirm Android flock exclusivity and cache protection on Linux
