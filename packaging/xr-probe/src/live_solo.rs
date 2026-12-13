@@ -231,6 +231,31 @@ mod startup_tests {
     use super::*;
 
     #[test]
+    fn full_generated_relief_pack_passes_the_runtime_validator() {
+        for category in ["block/", "item/"] {
+            let prefix = format!("assets/minecraft/textures/{category}");
+            assert!(TEXTURES.iter().any(|(path, _)| path.starts_with(&prefix)));
+        }
+        horizon_game::SoloEngine::validate_default_art(TEXTURES).unwrap();
+    }
+
+    #[test]
+    fn relief_validation_still_rejects_bad_paths_and_entries() {
+        use horizon_game::SoloEngine;
+        let (path, png) = TEXTURES[0];
+        for invalid in [
+            "assets/minecraft/textures/item/../stone.png",
+            "assets/minecraft/textures/entity/stone.png",
+            "assets/minecraft/textures/item/.png",
+            "assets/minecraft/textures/item/Stone.png",
+        ] {
+            assert!(SoloEngine::validate_default_art(&[(invalid, png)]).is_err());
+        }
+        assert!(SoloEngine::validate_default_art(&[(path, b"not a PNG")]).is_err());
+        assert!(SoloEngine::validate_default_art(&[(path, png), (path, png)]).is_err());
+    }
+
+    #[test]
     fn engine_bootstrap_runs_off_the_frontend_thread_and_reports_progress() {
         let caller = std::thread::current().id();
         let mut steps = Vec::new();

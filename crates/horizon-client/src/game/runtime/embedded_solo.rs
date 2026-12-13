@@ -53,7 +53,11 @@ fn checked_textures(
     let mut files = std::collections::BTreeMap::new();
     for &(name, png) in authored {
         let Some(_) = name
-            .strip_prefix("assets/minecraft/textures/block/")
+            .strip_prefix("assets/minecraft/textures/")
+            .and_then(|path| {
+                path.strip_prefix("block/")
+                    .or_else(|| path.strip_prefix("item/"))
+            })
             .and_then(|path| path.strip_suffix(".png"))
             .filter(|stem| {
                 !stem.is_empty()
@@ -63,7 +67,7 @@ fn checked_textures(
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
             })
         else {
-            return Err("invalid bundled block texture path".into());
+            return Err("invalid bundled Relief texture path".into());
         };
         if png.len() > 1024 * 1024
             || !png.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -71,7 +75,7 @@ fn checked_textures(
                 .insert(name.to_owned(), Resource::bytes(png.to_vec()))
                 .is_some()
         {
-            return Err("invalid or duplicate bundled block texture".into());
+            return Err("invalid or duplicate bundled Relief texture".into());
         }
     }
     Ok(files)
@@ -202,6 +206,13 @@ impl SoloEngine {
             first_world_started: AtomicBool::new(false),
             language,
         })
+    }
+
+    /// Verify the actual generated texture payload without opening a world or
+    /// changing any process-wide registrations.
+    #[doc(hidden)]
+    pub fn validate_default_art(textures: &[(&str, &[u8])]) -> Result<()> {
+        checked_textures(textures).map(|_| ())
     }
 
     /// The canonical block states behind the local server's chunk packets.
