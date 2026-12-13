@@ -16,7 +16,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["horizon-live-solo"]
-horizon-live-solo = ["horizon-solo-wire", "dep:horizon-game"]
+horizon-live-solo = ["horizon-solo-wire", "dep:horizon-game", "dep:horizon-prepare"]
 horizon-render-probe = ["dep:wgpu", "dep:pollster"]
 horizon-terrain-probe = ["horizon-render-probe"]
 horizon-world-probe = ["horizon-terrain-probe"]
@@ -36,6 +36,7 @@ naga = { path = "../../third_party/naga" }
 
 [dependencies]
 horizon-game = { path = "../../crates/horizon-game", optional = true, default-features = false }
+horizon-prepare = { path = "../../crates/horizon-prepare", optional = true, features = ["official-https"] }
 getrandom = { version = "0.4", optional = true }
 zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }
 bytemuck = { version = "1.24", optional = true }

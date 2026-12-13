@@ -82,3 +82,17 @@ size and path checks, and links only to Java libraries installed by Android.
 It never copies executables into writable storage and never publishes a world
 by itself. The first-run worker still needs to connect this step to resource
 preparation and then validate the completed world before atomic publication.
+
+### First-run worker (integration in progress)
+
+With `XR_HORIZON_FIRST_RUN_PAYLOAD=1`, the Solo crate compiles a setup
+worker for Android. It reads the signed kit from the installed app, prepares
+resources in private scratch storage, and publishes only a completed slot.
+An existing slot is never replaced, even if it is incomplete. A developer
+APK without the kit still uses the existing prepared ZIP import.
+
+The worker is not called by the Android launch screen yet. The future
+launcher must offer a clear choice before acquiring authorized inputs, display
+progress, cancel on exit, and keep the import route. No downloaded data is
+put back into the APK. Building this module alone does not provide an
+installable or standalone first-run release.

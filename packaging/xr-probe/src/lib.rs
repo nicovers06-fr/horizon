@@ -1514,9 +1514,19 @@ impl Controls {
 #[cfg(all(unix, any(test, all(target_os = "android", horizon_first_run_payload))))]
 #[allow(
     dead_code,
-    reason = "The standalone worker will acquire its authorized inputs before staging"
+    reason = "Staging is opt-in in the signed first-run package"
 )]
 mod first_run_payload;
+#[cfg(all(
+    feature = "horizon-live-solo",
+    horizon_first_run_payload,
+    any(target_os = "android", all(target_os = "linux", test))
+))]
+#[allow(
+    dead_code,
+    reason = "The launcher consent screen will drive the worker"
+)]
+mod first_run_worker;
 
 #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
 mod android_relief;

@@ -1934,6 +1934,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-prepare"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "libc",
+ "regex",
+ "sha1",
+ "sha2",
+ "ureq",
+ "zip",
+]
+
+[[package]]
 name = "horizon-protocol"
 version = "0.1.0"
 dependencies = [
@@ -2072,6 +2085,7 @@ dependencies = [
  "horizon-assets",
  "horizon-core",
  "horizon-game",
+ "horizon-prepare",
  "horizon-protocol",
  "horizon-world",
  "jni",
