@@ -1,0 +1,31 @@
+# Android Java 25 preparation diagnostic
+
+This separate developer APK runs only an original Java 25 class. It checks startup,
+the private runtime location, and a synthetic PNG round-trip through ZIP and ImageIO.
+No Mojang data, credentials, network permissions, or game saves are involved.
+A passing result is not proof that the real Mojang exporters or VR mode work.
+
+## Build
+
+Verify the SHA-256 manifest of the source candidate from the Android OpenJDK
+workflow. On an x86-64 build host with the pinned boot JDK, extract the candidate
+and build a reduced Android image from its target jmods:
+
+```sh
+"$JAVA_HOME/bin/jlink" --module-path "$PWD/jdk/jmods" \
+  --add-modules java.desktop,jdk.zipfs --endian little --no-header-files \
+  --no-man-pages --compress=zip-6 --output probe-runtime
+bash tools/android-jdk-smoke/build.sh "$PWD/probe-runtime" "$PWD/probe-out"
+```
+
+Set `ANDROID_HOME`, `JAVA_HOME` and `XR_DEBUG_KEYSTORE` to the Android SDK 35,
+the pinned host JDK 25 and a developer signing key. `ANDROID_BUILD_TOOLS` can
+override the SDK build-tools directory. The signing key does not
+belong in source control. The APK contains only installer-extracted executables
+and private links to them. The copied runtime data is non-executable; the test
+bytecode is part of the signed APK and cannot be supplied by an intent.
+
+Install alongside Horizon, open **Diagnostic Java Horizon**, then tap
+**Tester Java 25**. Record the displayed result; no ADB is required.
+Keep the corresponding OpenJDK source, applied patch, licenses and build scripts
+with any distributed APK, together with the local diagnostic sources.

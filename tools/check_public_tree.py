@@ -23,6 +23,8 @@ ORIGINAL_JDK_TOOLS = {
     # Original Android process diagnostic; only SDK APIs, no game code.
     "tools/android-export-probe/ProbeActivity.java",
     "tools/android-export-probe/WorkerProbe.java",
+    "tools/android-jdk-smoke/JvmSmokeActivity.java",
+    "tools/android-jdk-smoke/RuntimeSmoke.java",
     # HISTORY-ONLY: this original comparison driver is no longer in the current tree.
     # Keep its old path allowed so --history/--pre-push accept its legitimate historical addition.
     "tools/refactors/api-pr3/JsonNbtOracle.java",
