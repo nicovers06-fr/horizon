@@ -1,13 +1,30 @@
 //! Common coordinate transform from the XR/touch scene into server space.
-use crate::world::{BLOCK, ORIGIN, X, Y, Z};
+use crate::world::{BLOCK, ORIGIN};
 use glam::Vec3;
+use std::ops::RangeInclusive;
 
-pub(super) fn local_index([x, y, z]: [i32; 3]) -> Option<usize> {
-    (X.contains(&x) && Y.contains(&y) && Z.contains(&z)).then(|| {
-        let w = X.clone().count();
-        let d = Z.clone().count();
-        (y - Y.start()) as usize * w * d + (z - Z.start()) as usize * w + (x - X.start()) as usize
-    })
+const HALF_SPAN: [i32; 3] = [9, 7, 9];
+const STRIDE: i32 = 4;
+pub(super) const TILES: usize = 19 * 15 * 19;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Window(pub [i32; 3]);
+
+impl Window {
+    pub(super) fn for_position(local: [i32; 3]) -> Self {
+        Self(local.map(|i| (i + STRIDE / 2).div_euclid(STRIDE) * STRIDE))
+    }
+
+    pub(super) fn ranges(self) -> [RangeInclusive<i32>; 3] {
+        std::array::from_fn(|i| self.0[i] - HALF_SPAN[i]..=self.0[i] + HALF_SPAN[i])
+    }
+
+    pub(super) fn index(self, p: [i32; 3]) -> Option<usize> {
+        let shifted: [i32; 3] = std::array::from_fn(|i| p[i] - self.0[i] + HALF_SPAN[i]);
+        let [x, y, z] = shifted;
+        ((0..19).contains(&x) && (0..15).contains(&y) && (0..19).contains(&z))
+            .then(|| (y * 19 * 19 + z * 19 + x) as usize)
+    }
 }
 
 pub(super) fn absolute_block(base: [i32; 3], cell: [i32; 3]) -> [i32; 3] {
@@ -22,6 +39,33 @@ pub(super) fn hit_point(base: [i32; 3], point: Vec3) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn window_follows_all_axes_without_moving_the_world_origin() {
+        let base = [120, 71, -250];
+        for position in [[12, -9, 15], [-14, 8, -17]] {
+            let window = Window::for_position(position);
+            assert!(window.index(position).is_some());
+            let [xs, ys, zs] = window.ranges();
+            assert_eq!(
+                window.index([*xs.start(), *ys.start(), *zs.start()]),
+                Some(0)
+            );
+            assert_eq!(
+                window.index([*xs.end(), *ys.end(), *zs.end()]),
+                Some(TILES - 1)
+            );
+            assert!(
+                window
+                    .index([*xs.end() + 1, position[1], position[2]])
+                    .is_none()
+            );
+            assert_eq!(
+                absolute_block(base, position),
+                std::array::from_fn(|i| base[i] + position[i])
+            );
+        }
+    }
+
     #[test]
     fn keeps_sub_block_cursor_at_negative_and_large_coordinates() {
         let base = [29_999_900, 64, -29_999_900];

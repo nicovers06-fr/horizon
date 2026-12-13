@@ -870,7 +870,9 @@ pub(crate) struct Player {
     #[cfg(feature = "horizon-mesh-probe")]
     shown_rise: f32,
     #[cfg(feature = "horizon-live-solo")]
-    live_spawn_y: f32,
+    live_feet_y: f32,
+    #[cfg(feature = "horizon-live-solo")]
+    live_motion: crate::solo_motion::Motion,
 }
 
 impl Player {
@@ -896,12 +898,21 @@ impl Player {
     pub(crate) fn align_live(&mut self, eye: Vec3, forward: Vec3, spawn: Vec3) {
         self.align(eye, forward);
         self.offset += spawn;
-        self.live_spawn_y = spawn.y;
+        self.live_feet_y = spawn.y;
+        self.live_motion = Default::default();
     }
 
     #[cfg(feature = "horizon-live-solo")]
     pub(crate) fn live_feet(&self, head: Vec3) -> Vec3 {
-        head.with_y(self.live_spawn_y + self.foot_level as f32 * BLOCK * 0.5)
+        head.with_y(self.live_feet_y)
+    }
+
+    #[cfg(feature = "horizon-live-solo")]
+    pub(crate) fn live_contact(&self) -> (bool, bool) {
+        (
+            self.live_motion.grounded,
+            self.live_motion.horizontal_collision,
+        )
     }
 
     pub(crate) fn tick(
@@ -930,17 +941,24 @@ impl Player {
         let input = axes[0];
         let strength = ((input.length().clamp(0., 1.) - 0.20) / 0.80).max(0.);
         let input = input.try_normalize().unwrap_or(Vec2::ZERO) * strength;
-        self.walk(arena, eye, forward, input, dt);
+        self.walk(arena, eye, forward, input, dt, false);
     }
 
     #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
-    pub(crate) fn tick_touch(&mut self, arena: &Arena, heading: Vec3, input: Vec2, time: i64) {
+    pub(crate) fn tick_touch(
+        &mut self,
+        arena: &Arena,
+        heading: Vec3,
+        input: Vec2,
+        time: i64,
+        jump: bool,
+    ) {
         if !self.initialized {
             self.align(Vec3::ZERO, Vec3::NEG_Z);
         }
         let dt = self.frame_delta(time);
         // The touch joystick has already applied its movement threshold.
-        self.walk(arena, Vec3::ZERO, heading, input, dt);
+        self.walk(arena, Vec3::ZERO, heading, input, dt, jump);
     }
 
     fn frame_delta(&mut self, time: i64) -> f32 {
@@ -949,10 +967,21 @@ impl Player {
         })
     }
 
-    fn walk(&mut self, arena: &Arena, eye: Vec3, forward: Vec3, input: Vec2, dt: f32) {
+    fn walk(&mut self, arena: &Arena, eye: Vec3, forward: Vec3, input: Vec2, dt: f32, _jump: bool) {
         let direction = horizontal(self.transform().transform_vector3(forward));
         let delta = (direction.cross(Vec3::Y) * input.x + direction * input.y) * SPEED * dt;
         let mut position = self.transform().transform_point3(eye);
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &arena.live {
+            let feet = self.live_feet(position);
+            let accepted = self
+                .live_motion
+                .advance(feet, delta, dt, _jump, |p| live.solid_half(p));
+            self.offset += accepted;
+            self.live_feet_y += accepted.y;
+            return;
+        }
+
         #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
         let before = position;
         for d in [Vec3::X * delta.x, Vec3::Z * delta.z] {
@@ -1085,7 +1114,7 @@ mod tests {
         assert!(sample.update(Some(true), &mut scene));
         let mut player = Player::default();
         for frame in 0..1050 {
-            player.tick_touch(&scene, Vec3::NEG_Z, Vec2::X, frame * 30_000_000);
+            player.tick_touch(&scene, Vec3::NEG_Z, Vec2::X, frame * 30_000_000, false);
             let eye = player.transform().transform_point3(Vec3::ZERO);
             let x = (eye.x / BLOCK).floor() as i32;
             crate::preview_stream::tests::keep_up_with_player(scene.stream.as_mut().unwrap(), x, 0);
@@ -1445,7 +1474,7 @@ mod tests {
         let mut vr = Player::default();
         let input = Vec2::Y * 0.1;
         for i in 0..10 {
-            touch.tick_touch(&scene, Vec3::NEG_Z, input, i * 30_000_000);
+            touch.tick_touch(&scene, Vec3::NEG_Z, input, i * 30_000_000, false);
             vr.tick(
                 &scene,
                 Vec3::ZERO,

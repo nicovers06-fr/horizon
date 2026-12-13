@@ -42,6 +42,11 @@ impl Layout {
         }
     }
 
+    pub(crate) fn jump_icon(&self) -> Vec2 {
+        let unit = self.size.min_element();
+        self.buttons[1].1 - Vec2::Y * unit * 0.20
+    }
+
     pub(crate) fn inventory_icon(&self) -> Vec2 {
         Vec2::new(self.size.x * 0.5, self.size.min_element() * 0.13)
     }
@@ -95,9 +100,22 @@ pub(crate) struct Controls {
     contacts: [Option<Contact>; 2],
     pub(crate) axes: [Vec2; 2],
     actions: [bool; 4],
+    jump: bool,
 }
 
 impl Controls {
+    pub(crate) fn take_jump_press(&mut self) -> bool {
+        std::mem::take(&mut self.jump)
+    }
+
+    pub(crate) fn jump_press_at(&mut self, layout: &Layout, pos: Vec2, live: bool) -> bool {
+        if live && layout.jump_icon().distance(pos) <= layout.button_radius() * 1.15 {
+            self.jump = true;
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn down(&mut self, layout: &Layout, id: i32, pos: Vec2) {
         if let Some((i, _)) = layout
             .buttons
@@ -168,6 +186,25 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_jump_target_is_distinct_and_edge_triggered() {
+        for (w, h) in [(720, 1280), (1920, 1080), (1024, 1024)] {
+            let l = Layout::new(w, h, 320);
+            let mut c = Controls::default();
+            let at = l.jump_icon();
+            assert!(
+                l.buttons
+                    .iter()
+                    .all(|(_, p)| p.distance(at) > l.button_radius() * 2.3)
+            );
+            assert!(!c.jump_press_at(&l, at, false));
+            assert!(c.jump_press_at(&l, at, true));
+            assert!(c.take_jump_press());
+            assert!(!c.take_jump_press());
+            assert_eq!(c.axes, [Vec2::ZERO; 2]);
+        }
+    }
 
     #[test]
     fn pause_hit_target_is_separate_and_resume_card_captures_its_center() {

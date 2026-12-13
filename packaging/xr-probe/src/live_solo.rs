@@ -1,11 +1,11 @@
 //! Bounded front-end for the real local server. A frontend never edits the
 //! copy directly or falls back to the generated arena after an error.
-use crate::world::{BLOCK, X, Y, Z};
+use crate::world::BLOCK;
 #[path = "live_solo_coords.rs"]
 mod coords;
 include!(concat!(env!("OUT_DIR"), "/solo-relief/textures.rs"));
 use anyhow::{Context, Result};
-use coords::{absolute_block, hit_point, local_index};
+use coords::{TILES, Window, absolute_block, hit_point};
 use glam::Vec3;
 use horizon_game::{
     RenderAssets, SoloHit, SoloPaths, SoloPlay, SoloPose,
@@ -20,6 +20,9 @@ pub(crate) struct LiveScene {
     registry: &'static BlockRegistry,
     base: Option<[i32; 3]>,
     tiles: Vec<Option<BlockStateId>>,
+    loaded: Vec<bool>,
+    window: Window,
+    last_sample: Option<Instant>,
     render: Arc<RenderAssets>,
     spawn: Option<Vec3>,
     last_move: Option<Instant>,
@@ -47,7 +50,10 @@ impl LiveScene {
             registry,
             render,
             base: None,
-            tiles: vec![None; X.clone().count() * Y.clone().count() * Z.clone().count()],
+            tiles: vec![None; TILES],
+            loaded: vec![false; TILES],
+            window: Window::default(),
+            last_sample: None,
             spawn: None,
             last_move: None,
             launched: Instant::now(),
@@ -64,6 +70,8 @@ impl LiveScene {
             // Clear stale terrain during dimension transitions or reconfiguration.
             let had_world = self.base.take().is_some();
             self.tiles.fill(None);
+            self.loaded.fill(false);
+            self.last_sample = None;
             self.spawn = None;
             self.last_move = None;
             return Ok(had_world);
@@ -80,18 +88,34 @@ impl LiveScene {
             dirty = true;
         }
         let base = self.base.expect("valid solo window");
-        for y in Y {
-            for z in Z {
-                for x in X {
+        let pose = self.play.pose().context("missing live solo pose")?;
+        let center = std::array::from_fn(|i| pose.feet[i].floor() as i32 - base[i]);
+        let window = Window::for_position(center);
+        dirty |= self.window != window;
+        let now = Instant::now();
+        if !dirty
+            && self
+                .last_sample
+                .is_some_and(|then| now.duration_since(then) < Duration::from_millis(50))
+        {
+            return Ok(false);
+        }
+        self.window = window;
+        self.last_sample = Some(now);
+        let [xs, ys, zs] = window.ranges();
+        for y in ys {
+            for z in zs.clone() {
+                for x in xs.clone() {
                     let p = [x, y, z];
-                    let material = view
-                        .block(absolute_block(base, p))
+                    let index = window.index(p).expect("bounded solo window");
+                    let wire = view.block(absolute_block(base, p));
+                    self.loaded[index] = wire.is_some();
+                    let material = wire
                         .map(|wire| canonical_state(self.registry, wire))
                         .transpose()?
                         .flatten();
-                    let cell = &mut self.tiles[local_index(p).expect("bounded solo window")];
-                    if *cell != material {
-                        *cell = material;
+                    if self.tiles[index] != material {
+                        self.tiles[index] = material;
                         dirty = true;
                     }
                 }
@@ -105,7 +129,7 @@ impl LiveScene {
     }
 
     fn state(&self, cell: [i32; 3]) -> Option<BlockStateId> {
-        self.tiles.get(local_index(cell)?).copied().flatten()
+        self.tiles[self.window.index(cell)?]
     }
 
     pub(crate) fn voxel(&self, cell: [i32; 3]) -> Option<u16> {
@@ -118,18 +142,35 @@ impl LiveScene {
             .or(Some(0))
     }
 
+    pub(crate) fn solid_half(&self, half_cell: [i32; 3]) -> Option<bool> {
+        if self.base.is_none() {
+            return None;
+        }
+        let block = half_cell.map(|i| i.div_euclid(2));
+        if !self.loaded[self.window.index(block)?] {
+            return None;
+        }
+        Some(crate::preview_shapes::solid(half_cell, |p| self.voxel(p)))
+    }
+
     pub(crate) fn mesh(&self) -> Result<Vec<u8>> {
         let Some(base) = self.base else {
             return Ok(Vec::new());
         };
-        crate::canonical_mesh::mesh(&self.render, base, |p| self.state(p))
+        crate::canonical_mesh::mesh(&self.render, base, self.window.ranges(), |p| self.state(p))
     }
 
     pub(crate) fn take_spawn(&mut self) -> Option<Vec3> {
         self.spawn.take()
     }
 
-    pub(crate) fn move_player(&mut self, head: Vec3, forward: Vec3) -> Result<()> {
+    pub(crate) fn move_player(
+        &mut self,
+        feet: Vec3,
+        forward: Vec3,
+        grounded: bool,
+        horizontal_collision: bool,
+    ) -> Result<()> {
         let Some(base) = self.base.filter(|_| self.play.playable()) else {
             return Ok(());
         };
@@ -142,7 +183,7 @@ impl LiveScene {
         }
         self.last_move = Some(now);
         // Translation is in the preview's metres; the server protocol uses block units.
-        let relative = (head / BLOCK).to_array();
+        let relative = (feet / BLOCK).to_array();
         self.play
             .tick_pose(
                 SoloPose {
@@ -150,8 +191,8 @@ impl LiveScene {
                     yaw: (-forward.x).atan2(forward.z).to_degrees(),
                     pitch: -forward.y.clamp(-1., 1.).asin().to_degrees(),
                 },
-                true,
-                false,
+                grounded,
+                horizontal_collision,
             )
             .map_err(engine_error)
     }

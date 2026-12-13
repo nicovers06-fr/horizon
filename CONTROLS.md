@@ -67,13 +67,13 @@ Sur téléphone, **valider** signifie toucher l’élément. Sur les trois casqu
 ## Essai développeur avec le vrai moteur solo
 
 Cet essai distinct n'est pas la démo ci-dessus. Il utilise un petit monde
-créatif préparé et sa copie privée. **+ / −** sur téléphone et les gâchettes
+créatif préparé et sa copie privée. Sur téléphone, **↑** au-dessus de **−** fait sauter lorsque le personnage est au sol. **+ / −** sur téléphone et les gâchettes
 gauche / droite en VR envoient la pose / casse au serveur. Les joysticks
 gardent la visée et les déplacements habituels ; le bloc utilisé vient de
 la case déjà sélectionnée dans la sauvegarde. Le sac, la barre rapide, le
 changement de terrain et les commandes de recentrage de la démo ne
 s'appliquent pas à cet essai. La pause suspend la saisie, pas la simulation
-du serveur. Aucune validation sur téléphone ou casque n'est encore établie.
+du serveur. Le démarrage de la 0.30.9 a été confirmé sur téléphone et Quest ; les modifications de déplacement et de terrain nécessitent un nouvel essai.
 Voir [le guide de l'essai](packaging/xr-solo/README.md).
 
 Pour modifier une commande, mets à jour ce fichier dans le même changement, y compris si seul le geste, le bouton d’un casque ou le comportement selon l’écran a changé.

@@ -270,7 +270,7 @@ pub(crate) fn run(
                             if !scene.is_live() && inside(point, origin, Vec2::new(9. * side, side))
                             {
                                 inventory.press(((point.x - origin.x) / side) as usize);
-                            } else {
+                            } else if !controls.jump_press_at(layout, point, scene.is_live()) {
                                 controls.down(layout, p.pointer_id(), point);
                             }
                         }
@@ -335,6 +335,7 @@ pub(crate) fn run(
         let delta = now.duration_since(last).as_secs_f32().min(0.04);
         last = now;
         let pause_changed = std::mem::take(&mut pause_changed);
+        let jump = controls.take_jump_press() && !inventory.open && !paused && !pause_changed;
         let [place, remove, toggle, home] = if inventory.open || paused || pause_changed {
             [false; 4]
         } else {
@@ -381,12 +382,14 @@ pub(crate) fn run(
                 heading,
                 controls.axes[0],
                 now.duration_since(start).as_nanos().min(i64::MAX as u128) as i64,
+                jump,
             );
         }
         let eye = player.transform().transform_point3(Vec3::ZERO);
         #[cfg(feature = "horizon-live-solo")]
         if let Some(live) = &mut scene.live {
-            live.move_player(player.live_feet(eye), forward)?;
+            let (grounded, collision) = player.live_contact();
+            live.move_player(player.live_feet(eye), forward, grounded, collision)?;
         }
 
         dirty |= scene.update_stream(eye);
@@ -784,6 +787,16 @@ impl Hud {
                     line(0.28, -0.12, 0.28, 0.39);
                     line(-0.28, 0.39, 0.28, 0.39);
                 }
+            }
+        }
+        if live {
+            let at = layout.jump_icon();
+            mesh.circle(at, br, PANEL);
+            mesh.ring(at, br, br * 0.042, WHITE);
+            let up = at - Vec2::Y * br * 0.40;
+            mesh.line(at + Vec2::Y * br * 0.38, up, br * 0.10, WHITE);
+            for side in [-1., 1.] {
+                mesh.line(at + Vec2::X * (br * 0.30 * side), up, br * 0.10, WHITE);
             }
         }
         if !live {

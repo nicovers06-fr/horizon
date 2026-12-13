@@ -1,6 +1,6 @@
 //! Render the bounded solo window with the desktop's state model and sprite IDs.
 //! The diagnostic scene and its synthetic atlas remain separate.
-use crate::world::{BLOCK, X, Y, Z};
+use crate::world::BLOCK;
 use anyhow::{Context, Result};
 use horizon_assets::{
     model::Direction,
@@ -9,6 +9,7 @@ use horizon_assets::{
 use horizon_core::position::BlockPos;
 use horizon_game::RenderAssets;
 use horizon_world::registry::BlockStateId;
+use std::ops::RangeInclusive;
 
 fn neighbor(p: [i32; 3], dir: Direction) -> [i32; 3] {
     let [x, y, z] = p;
@@ -25,6 +26,7 @@ fn neighbor(p: [i32; 3], dir: Direction) -> [i32; 3] {
 pub(crate) fn mesh(
     assets: &RenderAssets,
     base: [i32; 3],
+    [xs, ys, zs]: [RangeInclusive<i32>; 3],
     state: impl Fn([i32; 3]) -> Option<BlockStateId>,
 ) -> Result<Vec<u8>> {
     let mut vertices = Vec::new();
@@ -35,9 +37,9 @@ pub(crate) fn mesh(
         BlockPos::new(x, y, z)
     };
 
-    for y in Y {
-        for z in Z {
-            for x in X {
+    for y in ys {
+        for z in zs.clone() {
+            for x in xs.clone() {
                 let p = [x, y, z];
                 let Some(id) = state(p) else {
                     continue;

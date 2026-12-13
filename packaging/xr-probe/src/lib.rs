@@ -134,6 +134,11 @@ mod canonical_mesh;
 mod live_solo;
 #[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
 mod solo_bundle;
+#[cfg(any(
+    feature = "horizon-live-solo",
+    all(test, feature = "horizon-world-probe")
+))]
+mod solo_motion;
 #[cfg(all(feature = "horizon-live-solo", any(target_os = "android", test)))]
 mod solo_slot;
 
@@ -442,6 +447,8 @@ fn run_traced(
     );
     #[cfg(feature = "horizon-mesh-probe")]
     let mut block_edit_ready = true;
+    #[cfg(feature = "horizon-live-solo")]
+    let mut solo_input_seen = [false; 3];
     #[cfg(feature = "horizon-mesh-probe")]
     let (mut pause_edge, mut pause_anchor) = (inventory::Edge::default(), None);
     #[cfg(feature = "horizon-mesh-probe")]
@@ -635,6 +642,27 @@ fn run_traced(
             } else {
                 [Hand::default(), Hand::default()]
             };
+            #[cfg(feature = "horizon-live-solo")]
+            if focused && arena.is_live() {
+                let present = [
+                    hands[0].axis.length_squared() > 0.09,
+                    hands.iter().any(|hand| hand.aim.is_some()),
+                    hands.iter().any(|hand| hand.pressed),
+                ];
+                for (i, label) in [
+                    "Solo VR: left stick sampled",
+                    "Solo VR: controller aim tracked",
+                    "Solo VR: trigger sampled",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if present[i] && !solo_input_seen[i] {
+                        solo_input_seen[i] = true;
+                        trace(label);
+                    }
+                }
+            }
             #[cfg(not(feature = "horizon-world-probe"))]
             {
                 let pressed = hands.iter().all(|h| h.pressed);
@@ -796,9 +824,12 @@ fn run_traced(
                 let world_head = tracking.transform_point3(midpoint);
                 #[cfg(feature = "horizon-live-solo")]
                 if let Some(live) = &mut arena.live {
+                    let (grounded, collision) = player.live_contact();
                     live.move_player(
                         player.live_feet(world_head),
                         tracking.transform_vector3(forward),
+                        grounded,
+                        collision,
                     )?;
                 }
 
