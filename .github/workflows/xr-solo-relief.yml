@@ -1,0 +1,51 @@
+name: XR Solo Relief integration
+
+on:
+  push:
+    branches: [feat/native-vr-bootstrap]
+    paths:
+      - ".github/workflows/xr-solo-relief.yml"
+      - "tools/original-media/**"
+      - "packaging/xr-solo/**"
+      - "packaging/xr-probe/build.rs"
+      - "packaging/xr-probe/src/live_solo.rs"
+      - "crates/horizon-client/src/game/runtime/embedded_solo.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xr-solo-relief-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify the generated media
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/original-media/check.py
+          python3 tools/check_public_tree.py
+      - name: Compile the real solo host for Android ARM64
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.0 --profile minimal --target aarch64-linux-android
+          sdkmanager="${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724'
+          bin="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android29-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo +1.97.0 check --locked --manifest-path packaging/xr-solo/Cargo.toml --target aarch64-linux-android
+      # This targets the live route but doesn't ship game data, sign an APK or
+      # replace physical Android, Quest, PICO or Steam Frame validation.

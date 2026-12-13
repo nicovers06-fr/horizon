@@ -9,17 +9,24 @@ import tempfile
 import wave
 import zipfile
 
-from build import ACTIONS, MATERIALS, SIZE, TEXTURES, impact, write_pack
+from build import ACTIONS, MATERIALS, SIZE, TEXTURES, demo_atlas, impact, solo_textures, write_pack
 
 with tempfile.TemporaryDirectory() as work:
     path = Path(work) / "preview.zip"
     write_pack(path, "ffmpeg")
+    built_in = Path(work) / "solo-relief"
+    solo_textures(built_in)
+    bindings = (built_in / "textures.rs").read_text()
+    assert len(demo_atlas()) == 7 * SIZE * SIZE * 4
+    assert len(list(built_in.glob("*.png"))) == len(TEXTURES)
     with zipfile.ZipFile(path) as archive:
         assert archive.testzip() is None
         events = json.loads(archive.read("assets/minecraft/sounds.json"))
         assert set(events) == {f"block.{m}.{a}" for m in MATERIALS for a in ACTIONS}
         for texture in TEXTURES:
             png = archive.read(f"assets/minecraft/textures/block/{texture}.png")
+            assert (built_in / f"{texture}.png").read_bytes() == png
+            assert f'include_bytes!("{texture}.png")' in bindings
             assert struct.unpack_from(">IIBB", png, 16) == (SIZE, SIZE, 8, 6)
             subprocess.run(["ffmpeg", "-v", "error", "-f", "image2pipe", "-vcodec", "png",
                             "-i", "pipe:0", "-f", "null", "-"], input=png, check=True)

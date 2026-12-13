@@ -93,6 +93,18 @@ def png(name):
             + chunk(b"IDAT", zlib.compress(scan, 9)) + chunk(b"IEND", b""))
 
 
+def solo_textures(destination):
+    """Emit the authored PNGs plus compile-time keys for the real solo renderer."""
+    destination.mkdir(parents=True, exist_ok=True)
+    lines = ["const TEXTURES: &[(&str, &[u8])] = &["]
+    for texture in TEXTURES:
+        file = f"{texture}.png"
+        (destination / file).write_bytes(png(texture))
+        lines.append(f'    ("assets/minecraft/textures/block/{file}", include_bytes!("{file}")),')
+    (destination / "textures.rs").write_text("\n".join(lines + ["];"]) + "\n")
+
+
+
 def demo_atlas():
     """RGBA layers consumed by the shared Android/VR creative test renderer."""
     top = list(pixels("grass_block_top"))
@@ -169,9 +181,13 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("destination", type=Path)
     cli.add_argument("--ffmpeg", default="ffmpeg")
-    cli.add_argument("--demo-atlas", action="store_true")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--demo-atlas", action="store_true")
+    mode.add_argument("--solo-textures", action="store_true")
     args = cli.parse_args()
     if args.demo_atlas:
         args.destination.write_bytes(demo_atlas())
+    elif args.solo_textures:
+        solo_textures(args.destination)
     else:
         write_pack(args.destination, args.ffmpeg)

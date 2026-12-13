@@ -20,6 +20,20 @@ fn main() {
         );
         println!("cargo:rustc-cfg=horizon_relief");
     }
+    if env::var_os("CARGO_FEATURE_HORIZON_LIVE_SOLO").is_some() {
+        let generator = "../../tools/original-media/build.py";
+        println!("cargo:rerun-if-changed={generator}");
+        let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("solo-relief");
+        assert!(
+            std::process::Command::new("python3")
+                .args([generator, "--solo-textures"])
+                .arg(target)
+                .status()
+                .expect("start original-media generator")
+                .success(),
+            "generate the default solo Relief texture layer"
+        );
+    }
     #[cfg(feature = "horizon-terrain-probe")]
     terrain_abi();
     let source = include_str!("src/cube.wgsl");

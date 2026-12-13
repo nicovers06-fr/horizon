@@ -3,6 +3,7 @@
 use crate::world::{BLOCK, X, Y, Z};
 #[path = "live_solo_coords.rs"]
 mod coords;
+include!(concat!(env!("OUT_DIR"), "/solo-relief/textures.rs"));
 use anyhow::{Context, Result};
 use coords::{absolute_block, hit_point, local_index};
 use glam::Vec3;
@@ -31,7 +32,11 @@ impl LiveScene {
     pub(crate) fn new(paths: SoloPaths) -> Result<Self> {
         let engine = prepare_embedded_solo(paths).map_err(engine_error)?;
         let registry = engine.block_registry();
-        let render = Arc::new(engine.load_block_render_assets().map_err(engine_error)?);
+        let render = Arc::new(
+            engine
+                .load_block_render_assets_with_textures(TEXTURES)
+                .map_err(engine_error)?,
+        );
         let play = engine.open_play("HorizonXR").map_err(engine_error)?;
         Ok(Self {
             play,

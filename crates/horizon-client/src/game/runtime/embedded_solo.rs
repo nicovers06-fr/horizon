@@ -3,7 +3,7 @@
 //! The caller owns its UI, staged save, local connection, and application lifecycle.
 use super::{Options, PackResources, Progress, Resources, Settings};
 use crate::solo_paths::{SessionLease, SoloPaths};
-use horizon_assets::resource_source::ResourceRoot;
+use horizon_assets::resource_source::{Resource, ResourceRoot};
 use horizon_client::{Result, assets::RenderAssets, net::Session};
 use horizon_mod_package::selection::{
     Argument, LaunchArguments, ModSelectionContext, enabled_data_only_packages,
@@ -153,6 +153,45 @@ impl SoloEngine {
     /// retain the result; headless callers do not allocate a graphical atlas.
     pub fn load_block_render_assets(&self) -> Result<RenderAssets> {
         self.pack.assets.reload(&self.render_root)
+    }
+
+    /// Bake the host's bundled block art using the same atlas and model
+    /// pipeline as the desktop client, without touching registry/wire IDs
+    /// or rewriting files in the staged input.
+    pub fn load_block_render_assets_with_textures(
+        &self,
+        authored: &[(&str, &[u8])],
+    ) -> Result<RenderAssets> {
+        let mut files = std::collections::BTreeMap::new();
+        for &(name, png) in authored {
+            let Some(_) = name
+                .strip_prefix("assets/minecraft/textures/block/")
+                .and_then(|path| path.strip_suffix(".png"))
+                .filter(|stem| {
+                    !stem.is_empty()
+                        && stem.len() <= 128
+                        && stem
+                            .bytes()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                })
+            else {
+                return Err("invalid bundled block texture path".into());
+            };
+            if png.len() > 1024 * 1024
+                || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+                || files
+                    .insert(name.to_owned(), Resource::bytes(png.to_vec()))
+                    .is_some()
+            {
+                return Err("invalid or duplicate bundled block texture".into());
+            }
+        }
+        let extras = self.render_root.runtime_block_sprites().to_vec();
+        let root = self
+            .render_root
+            .clone()
+            .with_runtime_textures(files, extras);
+        self.pack.assets.reload(&root)
     }
 
     /// Start the same integrated worker the desktop window uses. Creating

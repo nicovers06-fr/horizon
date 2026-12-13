@@ -63,3 +63,13 @@ private directory with `resources/`. This enters the same solo path
 instead of the demo and creates the same default slot when it is absent.
 Do not combine it with the read-only or editable preview variables. This
 is a developer launch option, not a validated Steam Frame release.
+
+## Default textures: Horizon Relief
+
+The real solo renderer on phone and headset bakes the included original
+Relief PNGs into Horizon's standard block atlas. The supplied vanilla sprite
+is replaced for each authored key without changing the model, registry,
+server data or any save files. The first ten textures are generated offline
+at build time (Python 3); this first integration is not yet a full substitute
+for the source game's remaining art or data. No compiled APK should be
+called final before the full original-media and standalone startup gates pass.
