@@ -28,6 +28,15 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
 args=()
+first_run="${XR_HORIZON_FIRST_RUN_PAYLOAD:-0}"
+if [[ $first_run != 0 && $first_run != 1 ]]; then
+  echo 'XR_HORIZON_FIRST_RUN_PAYLOAD must be 0 or 1' >&2
+  exit 1
+fi
+if [[ $first_run == 1 && ${XR_HORIZON_LIVE_SOLO:-0} != 1 ]]; then
+  echo 'The offline first-run payload is only supported by the standalone solo build' >&2
+  exit 1
+fi
 manifest="$root/android/AndroidManifest.xml"
 apk=horizon-xr-probe-debug.apk
 if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
@@ -44,6 +53,21 @@ if [[ ${XR_HORIZON_LIVE_SOLO:-0} == 1 ]]; then
       -e "/<\/intent-filter>/r $root/android/AndroidManifest-preview.xml" \
       "$root/android/AndroidManifest.xml" > "$manifest"
   apk=horizon-xr-solo-dev.apk
+  if [[ $first_run == 1 ]]; then
+    : "${XR_REVIEWED_ANDROID_JVM:?Point to a verified Android OpenJDK 25 image}"
+    : "${XR_VERIFIED_EXPORTER_RELEASE:?Point to the checked Horizon exporter release}"
+    top=$(cd "$root/../.." && pwd)
+    bash "$top/tools/android-jdk-smoke/stage-jvm.sh" "$XR_REVIEWED_ANDROID_JVM" "$work/jvm"
+    # Cargo runs this verifier for the host, never for the Android target.
+    (cd "$top"; cargo +1.97.0 run --locked -p horizon-prepare --example stage_android_exporters \
+      -- "$XR_VERIFIED_EXPORTER_RELEASE" "$work/exporters")
+    # Keep this visibly separate from the playable solo test APK. Neither the
+    # offline payload nor a successful build activates authentication/setup.
+    sed -i -e 's/versionCode="45"/versionCode="46"/' \
+      -e 's/versionName="0.30.0-dev"/versionName="0.30.1-payload-dev"/' \
+      -e 's/Horizon Solo (dev)/Horizon Solo (payload test)/' "$manifest"
+    apk=horizon-xr-solo-payload-dev.apk
+  fi
 elif [[ ${XR_HORIZON_MESH_PROBE:-0} == 1 ]]; then
   args+=(--features horizon-mesh-probe)
   if [[ ${XR_STARTUP_DIAGNOSTICS:-0} == 1 ]]; then
@@ -107,6 +131,10 @@ with zipfile.ZipFile(work / "base.apk", "a", compression=zipfile.ZIP_STORED) as 
     apk.write(target / "aarch64-linux-android/release/libhorizon_xr_probe.so", "lib/arm64-v8a/libhorizon_xr_probe.so")
     apk.write(work / "OpenXR-Loader-LICENSE.txt", "assets/licenses/OpenXR-Loader-LICENSE.txt")
 PY
+if [[ $first_run == 1 ]]; then
+  python3 "$root/android/append-first-run-payload.py" \
+    "$work/base.apk" "$work/jvm" "$work/exporters"
+fi
 "$tools/zipalign" -P 16 -f 4 "$work/base.apk" "$work/aligned.apk"
 # Existing debug keystore can be reused for updates. If absent, keep the test key temporary.
 # Public debug credentials are not used to protect any production key or identity.

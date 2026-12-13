@@ -850,3 +850,19 @@ not open the world, validate every resource, or replace the session lock.
 The game registration phase and native data hooks remain the same for the
 desktop entry. Resource overlays can take a caller-supplied cache and jar
 directory instead of relying on the process directory.
+
+### Offline first-start payload (developer build only)
+
+For packaging verification, set `XR_HORIZON_LIVE_SOLO=1` and
+`XR_HORIZON_FIRST_RUN_PAYLOAD=1` in the existing Android build command.
+Use the same debug keystore and pass the independently verified Android ARM64
+OpenJDK 25 image as `XR_REVIEWED_ANDROID_JVM` and the checked original Horizon
+exporter release as `XR_VERIFIED_EXPORTER_RELEASE`. See
+[the Android JDK verification notes](../../tools/android-jdk-smoke/README.md).
+
+The builder stages and validates both inputs before signing
+`horizon-xr-solo-payload-dev.apk`. Native libraries are installed by Android;
+the `assets/first-run/` files do not contain Minecraft jars or game resources.
+This APK is a packaging checkpoint: it does not yet prepare resources from
+the app UI or sign in, and it still needs a prepared resource bundle to play.
+Do not install it over an active test copy just to verify packaging.
