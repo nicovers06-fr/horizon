@@ -48,7 +48,13 @@ def verify(apk):
         for name in names:
             if (
                 name.startswith(PREFIX)
-                or name in {"AndroidManifest.xml", "classes.dex", "assets/licenses/OpenXR-Loader-LICENSE.txt"}
+                or name in {
+                    "AndroidManifest.xml",
+                    # AAPT2 can emit a resource table even for a manifest-only package.
+                    "resources.arsc",
+                    "classes.dex",
+                    "assets/licenses/OpenXR-Loader-LICENSE.txt",
+                }
                 or re.fullmatch(r"lib/arm64-v8a/lib[a-z0-9_]+\.so", name)
             ):
                 continue

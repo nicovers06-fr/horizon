@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 import zipfile
 
 append = runpy.run_path(str(Path(__file__).with_name("append-first-run-payload.py")))["append"]
+
+verify = runpy.run_path(str(Path(__file__).with_name("verify-first-run-apk.py")))["verify"]
 
 
 class PayloadTest(unittest.TestCase):
@@ -49,6 +53,29 @@ class PayloadTest(unittest.TestCase):
             self.assertEqual(entries, {item.filename.removeprefix("assets/first-run/"): item.file_size
                                for item in apk.infolist() if item.filename.startswith("assets/first-run/")
                                and not item.filename.endswith("/payload-v1.tsv")})
+
+    def test_envelope_accepts_aapt2_resource_table_without_accepting_unlisted_assets(self):
+        aapt2 = os.environ.get("TEST_AAPT2")
+        if aapt2:
+            manifest = Path(__file__).with_name("AndroidManifest.xml")
+            subprocess.run(
+                [aapt2, "link", "-I", os.environ["TEST_ANDROID_PLATFORM"],
+                 "--manifest", str(manifest), "-o", str(self.apk)], check=True,
+            )
+        else:
+            with zipfile.ZipFile(self.apk, "a") as apk:
+                apk.writestr("resources.arsc", b"fixture")
+        append(self.apk, self.jvm, self.exporters)
+        with zipfile.ZipFile(self.apk, "a") as apk:
+            self.assertIn("resources.arsc", apk.namelist())
+            for name in ("classes.dex", "lib/arm64-v8a/libhorizon_xr_probe.so",
+                         "lib/arm64-v8a/libopenxr_loader.so", "assets/licenses/OpenXR-Loader-LICENSE.txt"):
+                apk.writestr(name, b"fixture")
+        verify(self.apk)
+        with zipfile.ZipFile(self.apk, "a") as apk:
+            apk.writestr("assets/foreign.jar", b"fixture")
+        with self.assertRaisesRegex(ValueError, "unexpected APK member: assets/foreign.jar"):
+            verify(self.apk)
 
     def test_foreign_minecraft_archive_does_not_change_apk(self):
         self.write(self.exporters, "exporters/client/dev/horizonlab/parity/client.jar", b"foreign")

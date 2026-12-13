@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/xr-solo-first-run-apk.yml"
       - "tools/android-jdk-smoke/stage-jvm.sh"
+      - "packaging/xr-probe/android/**"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +38,11 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal --target aarch64-linux-android
           sdkmanager="${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager"
           "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify the APK envelope against the installed AAPT2
+        run: |
+          TEST_AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2" \
+          TEST_ANDROID_PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar" \
+          python3 packaging/xr-probe/android/test-first-run-payload.py
       - name: Verify the original Android runtime and boot JDK
         env:
           GH_TOKEN: ${{ github.token }}
