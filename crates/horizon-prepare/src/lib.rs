@@ -23,6 +23,8 @@ pub mod official_inputs;
 mod pool;
 pub mod pyjson;
 pub mod runtime;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub mod runtime_process;
 mod sounds;
 mod survival;
 mod worker;
