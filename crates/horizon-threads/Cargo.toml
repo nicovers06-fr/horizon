@@ -8,6 +8,10 @@ description = "Scheduling hints for the game's threads and its allocator, and th
 
 [dependencies]
 horizon-guest-stack = { path = "../horizon-guest-stack" }
+
+# Android uses bionic through std::alloc::System. A linked mimalloc initializer
+# runs before NativeActivity, even when the application never selects that heap.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false }
 libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 

@@ -1,21 +1,10 @@
 //! Installed native and wasm code loading.
 use mod_api::__private::game::Fields;
-/// Load installed native and wasm code, register its dependency-ordered entries,
-/// and start the engine. Keep the validated startup lease alive for the whole run.
-pub fn main_with(
-    mods: Vec<mod_api::ModEntry>,
-    // Always empty: the injection points were removed (#19576).
-    _slots: &[crate::SlotListener],
-    built: &'static [mod_api::__private::native::BuiltMod],
-    startup: horizon_client::entry::Startup,
-) {
+fn install_platform_runtime() -> horizon_client::Result<()> {
     install_native_profile_spans();
-    // Platform instrumentation must precede registration and the first mod guard.
-    if let Err(error) = mod_api::__private::initialize() {
-        eprintln!("Horizon: refusing startup because mod instrumentation is unavailable: {error}");
-        std::process::exit(1);
-    }
-    if let Err(error) = horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
+    mod_api::__private::initialize()
+        .map_err(|error| format!("mod instrumentation is unavailable: {error}"))?;
+    horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
         install_packages: mod_api::__private::install_packages,
         install_registration_data: mod_api::__private::install_registration_data,
         install_parts: mod_api::__private::install_parts,
@@ -28,7 +17,27 @@ pub fn main_with(
         profiler_trace_set: mod_api::__private::profiler::trace_set,
         profiler_trace_take: mod_api::__private::profiler::trace_take,
         profiler_set_turn: mod_api::__private::profiler::set_turn,
-    }) {
+    })?;
+    Ok(())
+}
+
+/// Install the same platform services without discovering or running mods.
+pub fn install_embedded_solo_platform() -> horizon_client::Result<()> {
+    install_platform_runtime()?;
+    mod_api::__private::install(Default::default());
+    Ok(())
+}
+
+/// Load installed native and wasm code, register its dependency-ordered entries,
+/// and start the engine. Keep the validated startup lease alive for the whole run.
+pub fn main_with(
+    mods: Vec<mod_api::ModEntry>,
+    // Always empty: the injection points were removed (#19576).
+    _slots: &[crate::SlotListener],
+    built: &'static [mod_api::__private::native::BuiltMod],
+    startup: horizon_client::entry::Startup,
+) {
+    if let Err(error) = install_platform_runtime() {
         eprintln!("Horizon: {error}");
         std::process::exit(1);
     }

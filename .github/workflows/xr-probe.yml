@@ -1,0 +1,206 @@
+name: Native OpenXR probe
+
+on:
+  push:
+    branches: [feat/native-vr-bootstrap]
+    paths:
+      - CONTROLS.md
+      - .github/workflows/xr-solo-first-run-apk.yml
+      - packaging/xr-probe/**
+      - tools/native_solo_copy_e2e.py
+      - tools/test_native_solo_copy_e2e.py
+      - crates/horizon-client-render/src/gfx/world_primitives.wgsl
+      - crates/horizon-client-render/src/terrain.wgsl
+      - crates/horizon-client-render/src/mesher.rs
+      - crates/horizon-client-render/src/hdr_light.wgsl
+      - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
+      - crates/horizon-core/**
+      - crates/horizon-world/**
+      - crates/horizon-protocol/**
+      - crates/horizon-mod-runtime/**
+      - crates/horizon-client/src/game/network/remote/**
+      - crates/horizon-assets/**
+      - crates/horizon-threads/**
+      - third_party/wgpu-hal/**
+      - third_party/naga/**
+      - .github/workflows/xr-probe.yml
+  pull_request:
+    paths:
+      - CONTROLS.md
+      - packaging/xr-probe/**
+      - tools/native_solo_copy_e2e.py
+      - tools/test_native_solo_copy_e2e.py
+      - crates/horizon-client-render/src/gfx/world_primitives.wgsl
+      - crates/horizon-client-render/src/terrain.wgsl
+      - crates/horizon-client-render/src/mesher.rs
+      - crates/horizon-client-render/src/hdr_light.wgsl
+      - crates/horizon-shader-api/packs/horizon_hdr/hdr_look.wgsl
+      - crates/horizon-core/**
+      - crates/horizon-world/**
+      - crates/horizon-protocol/**
+      - crates/horizon-mod-runtime/**
+      - crates/horizon-client/src/game/network/remote/**
+      - crates/horizon-assets/**
+      - crates/horizon-threads/**
+      - third_party/wgpu-hal/**
+      - third_party/naga/**
+      - .github/workflows/xr-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt
+      - name: Format, lint and run the projection and graphics negotiation tests
+        working-directory: packaging/xr-probe
+        run: |
+          cargo +1.95.0 fmt --all -- --check
+          cargo +1.95.0 clippy --locked --all-targets -- -D warnings
+          cargo +1.95.0 test --locked
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-render-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-render-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-terrain-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-terrain-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-world-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-world-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-chunk-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-chunk-probe
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-mesh-probe -- -D warnings
+          cargo +1.95.0 test --locked --features horizon-mesh-probe
+      - name: Validate the standalone Anvil sample through the XR entry point
+        working-directory: packaging/xr-probe
+        run: |
+          preview="$RUNNER_TEMP/horizon-xr-preview"
+          python3 make-preview-sample.py "$preview"
+          HORIZON_XR_PREVIEW="$preview" cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview
+          python3 make-preview-sample.py --stream "$preview-stream"
+          HORIZON_XR_PREVIEW="$preview-stream" cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview
+          python3 make-preview-sample.py --import-zip "${preview}.zip"
+          cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview-zip "${preview}.zip"
+          python3 make-preview-sample.py --grid-zip "${preview}-grid.zip"
+          cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview-zip "${preview}-grid.zip"
+          python3 make-preview-sample.py --relief-zip "${preview}-relief.zip"
+          cargo +1.95.0 run --locked --features horizon-mesh-probe -- --check-preview-zip "${preview}-relief.zip"
+      - name: Round-trip an editable Anvil copy
+        working-directory: packaging/xr-probe
+        run: |
+          cargo +1.95.0 build --locked --features horizon-mesh-probe
+          ./test-anvil-copy.sh target/debug/horizon-xr-probe
+      - name: Exercise local Play input over the desktop transport
+        working-directory: packaging/xr-probe
+        run: |
+          cargo +1.95.0 clippy --locked --all-targets --features horizon-solo-wire -- -D warnings
+          cargo +1.95.0 run --locked --features horizon-solo-wire -- --check-solo-wire
+      - name: Validate private-save evidence helpers
+        run: python3 tools/test_native_solo_copy_e2e.py
+      - name: Validate stereo rendering and image transfer with Lavapipe
+        working-directory: packaging/xr-probe
+        run: |
+          set -o pipefail
+          # Lavapipe and validation layers come from signed Ubuntu archives.
+          # Unrelated vendor feeds on the hosted runner must not gate this job.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          [[ -r "$ubuntu_sources" ]] || ubuntu_sources=/etc/apt/sources.list
+          test -r "$ubuntu_sources"
+          apt_opts=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends mesa-vulkan-drivers vulkan-validationlayers
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-xr"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          cargo +1.95.0 test --locked --features horizon-render-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-terrain-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-world-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-chunk-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-mesh-probe renders_both_eyes -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          cargo +1.95.0 test --locked --features horizon-mesh-probe terrain_shader_samples_a_sprite_after_the_first_array -- --ignored --nocapture 2>&1 | tee -a "$RUNNER_TEMP/xr-vulkan.log"
+          if grep -Eq 'Validation Error|VUID-' "$RUNNER_TEMP/xr-vulkan.log"; then exit 1; fi
+  packages:
+    runs-on: ubuntu-24.04
+    needs: checks
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust and target standard libraries
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --target aarch64-linux-android,aarch64-unknown-linux-gnu
+          rustup default 1.95.0
+      - name: Install NDK and build tools
+        run: |
+          sdkmanager="${ANDROID_HOME:?Android SDK root is missing}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "Missing Android SDK manager: $sdkmanager" >&2
+            exit 1
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724' 'build-tools;35.0.0' 'platforms;android-35'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - name: Set shared Android loader path
+        run: echo "XR_LOADER_AAR=$RUNNER_TEMP/horizon-openxr-loader.aar" >> "$GITHUB_ENV"
+      - name: Cache pinned public OpenXR loader
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/horizon-openxr-loader.aar
+          key: xr-openxr-loader-${{ hashFiles('packaging/xr-probe/android/prepare-openxr-loader.sh') }}
+      - name: Prepare and verify OpenXR loader
+        run: packaging/xr-probe/android/prepare-openxr-loader.sh "$XR_LOADER_AAR"
+      - name: Build and verify debug APK
+        run: packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
+      - name: Install Zig cross-linker
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo zig.tar.xz 'https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz'
+          echo '02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  zig.tar.xz' | sha256sum --check
+          tar -xf zig.tar.xz
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.15.2" >> "$GITHUB_PATH"
+      - name: Build Linux ARM64 executable
+        run: packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-native-xr-probe
+          path: |
+            out/horizon-xr-probe-debug.apk
+            out/horizon-xr-probe-arm64
+          if-no-files-found: error
+
+      - name: Build XR world with shared terrain geometry
+        env:
+          XR_HORIZON_MESH_PROBE: '1'
+        run: |
+          packaging/xr-probe/android/build-apk.sh "${{ github.workspace }}/out"
+          unzip -p "${{ github.workspace }}/out/horizon-xr-mesh-debug.apk" lib/arm64-v8a/libhorizon_xr_probe.so > "$RUNNER_TEMP/xr-android.so"
+          readelf -Ws "$RUNNER_TEMP/xr-android.so" > "$RUNNER_TEMP/xr-android-symbols.txt"
+          grep -q 'ANativeActivity_onCreate' "$RUNNER_TEMP/xr-android-symbols.txt"
+          if grep -Eq 'mi_process_attach|mi_process_init|mi_heap_main_init' "$RUNNER_TEMP/xr-android-symbols.txt"; then exit 1; fi
+          packaging/xr-probe/build-frame.sh "${{ github.workspace }}/out"
+      - name: Assemble Steam Frame test pack
+        shell: bash
+        run: |
+          packaging/xr-probe/pack-frame-test.sh out/horizon-xr-mesh-arm64 out/horizon-steam-frame-test.tar.gz
+          stage=$(mktemp -d)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xzf out/horizon-steam-frame-test.tar.gz -C "$stage"
+          cd "$stage/horizon-steam-frame"
+          test -x horizon-xr-mesh-arm64
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-steam-frame-test
+          path: out/horizon-steam-frame-test.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-native-xr-mesh-probe
+          path: |
+            out/horizon-xr-mesh-debug.apk
+            out/horizon-xr-mesh-arm64
+          if-no-files-found: error

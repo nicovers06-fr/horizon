@@ -57,8 +57,30 @@ impl WorldRequest {
         create: Option<&horizon_client::title::WorldOptions>,
         rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
     ) -> Result<Self> {
-        Ok(Self {
-            save_root: std::env::current_dir()?.join("saves").join(folder),
+        let save_root = std::env::current_dir()?.join("saves").join(folder);
+        Ok(Self::at_root(
+            save_root,
+            folder,
+            name,
+            seed,
+            creative,
+            create,
+            rule_registry,
+        ))
+    }
+
+    /// The host resolves the world path before starting any loader threads.
+    pub(super) fn at_root(
+        save_root: PathBuf,
+        folder: &str,
+        name: Option<&str>,
+        seed: Option<i64>,
+        creative: bool,
+        create: Option<&horizon_client::title::WorldOptions>,
+        rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
+    ) -> Self {
+        Self {
+            save_root,
             folder: folder.to_owned(),
             name: name.map(str::to_owned),
             seed,
@@ -66,7 +88,7 @@ impl WorldRequest {
             create: create.cloned(),
             rule_registry,
             owner: None,
-        })
+        }
     }
 
     /// The account this world opens under (`IntegratedServer.getSingleplayerProfile`):
@@ -133,6 +155,25 @@ impl WorldRequest {
             rule_registry,
             owner,
         } = self;
+        if let Some(paths) = options
+            .solo_paths
+            .as_ref()
+            .filter(|paths| paths.is_new_world())
+        {
+            if paths.world() != save_root {
+                return Err("first solo world path changed at server startup".into());
+            }
+            paths.reserve_first_world()?;
+        }
+        let embedded_existing = options
+            .solo_paths
+            .as_ref()
+            .is_some_and(|paths| !paths.is_new_world());
+        if embedded_existing && !std::fs::symlink_metadata(save_root.join("level.dat"))?.is_file() {
+            return Err(
+                "embedded solo requires an existing plain level.dat on its private copy".into(),
+            );
+        }
         let name = name.as_deref();
         horizon_client::biome::Biomes::forget_missing_warnings();
         let create = create.map(|mut create| {
@@ -178,6 +219,9 @@ impl WorldRequest {
         // RandomSequences: the world's data/minecraft/random_sequences.dat.
         let rand_sequences = super::trading::read_random_sequences(&save_root);
         let existing = Level::read_with_registry(&save_root, rule_registry.clone());
+        if embedded_existing && existing.is_none() {
+            return Err("could not read the embedded solo save; no new world was created".into());
+        }
         let created = existing.is_none();
         let level = existing.unwrap_or_else(|| Level {
             name: name.unwrap_or(&folder).to_owned(),

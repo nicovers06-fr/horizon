@@ -224,18 +224,23 @@ impl Game<'_> {
             },
             200 => {
                 if table {
-                    (124.0, 35.0)
+                    Creative::table_slot_position(i).expect("crafting table output")
                 } else {
-                    (154.0, 28.0)
+                    Creative::personal_craft_slot_position(i).expect("personal craft output")
                 }
             }
             _ => {
                 let g = i - 100;
                 let (r, c) = (g / self.craft_size, g % self.craft_size);
                 if table {
-                    (30.0 + c as f32 * 18.0, 17.0 + r as f32 * 18.0)
+                    if (100..109).contains(&i) {
+                        Creative::table_slot_position(i + 10).expect("crafting table slot")
+                    } else {
+                        (30.0 + c as f32 * 18.0, 17.0 + r as f32 * 18.0)
+                    }
                 } else {
-                    (98.0 + c as f32 * 18.0, 18.0 + r as f32 * 18.0)
+                    Creative::personal_craft_slot_position(i)
+                        .unwrap_or((98.0 + c as f32 * 18.0, 18.0 + r as f32 * 18.0))
                 }
             }
         }

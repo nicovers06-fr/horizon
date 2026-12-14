@@ -72,8 +72,11 @@ pub(super) struct CodeSwitches {
     applied: std::sync::atomic::AtomicBool,
 }
 
+type DefaultArt = std::collections::BTreeMap<String, horizon_assets::resource_source::Resource>;
+
 #[derive(Clone, Default)]
 pub(super) struct ModsState {
+    pub(super) default_art: Option<Arc<DefaultArt>>,
     pub(super) active_condition_root: Option<Arc<horizon_client::mod_content::RootHold>>,
     pub(super) load_condition_candidate: Option<horizon_world::conditions::LoadConditions>,
     /// Flags under which the currently installed content root was prepared.
@@ -739,8 +742,21 @@ pub(super) fn content_overlay(
     sources: &ModsState,
     jar_store: &std::path::Path,
 ) -> horizon_client::Result<ContentOverlay> {
+    let cache = std::env::current_dir()
+        .unwrap_or_default()
+        .join(".horizon-cache");
+    content_overlay_at(root, sources, jar_store, &cache)
+}
+
+/// A caller with an explicit app data root need not infer its overlay cache
+/// from the process directory.
+fn content_overlay_at(
+    root: &Path,
+    sources: &ModsState,
+    jar_store: &Path,
+    cache: &Path,
+) -> horizon_client::Result<ContentOverlay> {
     use horizon_client::mod_content::{self, ContentMod};
-    let here = std::env::current_dir().unwrap_or_default();
     let original_base = root.to_owned();
 
     let requirements = jar_requirements_for(
@@ -952,14 +968,20 @@ pub(super) fn content_overlay(
         &overrides,
     )
     .map_err(|error| error.to_string())?;
-    let cache = here.join(".horizon-cache");
     // Content admission and the live code-dispatch boundary jointly determine
     // what loaded. Namespaces and raw startup metadata cannot answer this.
     let inventory = sources.enabled_inventory(|id| mods.iter().any(|loaded| loaded.id == id));
     let prepared = super::load_conditions::content_root_with_conditions(
-        root, jar_store, &mods, &cache, &inventory, sources,
+        root, jar_store, &mods, cache, &inventory, sources,
     )?;
-    let root = mod_content::resolved_resources(root, prepared, jar_store, &mods, cache)?;
+    let root = mod_content::resolved_resources_with_default_art(
+        root,
+        prepared,
+        jar_store,
+        &mods,
+        cache.to_path_buf(),
+        sources.default_art.as_deref().cloned().unwrap_or_default(),
+    )?;
     let _ = sources.content_base.set(original_base);
     *sources.load_notices.lock().unwrap() = resolved.warnings;
     Ok(ContentOverlay {
@@ -1060,11 +1082,24 @@ pub(super) fn content_root(
     root: &std::path::Path,
     sources: &ModsState,
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
-    let _step = horizon_client::spans::startup::step("mods.content_root");
     let jar_store = horizon_client::logging::game_home().join("jars");
+    let cache = std::env::current_dir()
+        .unwrap_or_default()
+        .join(".horizon-cache");
+    content_root_at(root, sources, &jar_store, &cache)
+}
+
+/// Resolve and register the same game content using caller-owned paths.
+pub(super) fn content_root_at(
+    root: &Path,
+    sources: &ModsState,
+    jar_store: &Path,
+    cache: &Path,
+) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
+    let _step = horizon_client::spans::startup::step("mods.content_root");
     let overlay = {
         let _step = horizon_client::spans::startup::step("mods.overlay");
-        content_overlay(root, sources, &jar_store)?
+        content_overlay_at(root, sources, jar_store, cache)?
     };
     let world_fluids = horizon_client::mod_content::register_world_fluids(&overlay.mods)?;
     register_block_entity_types(overlay.root.prepared(), &overlay.mods)?;
@@ -1648,14 +1683,28 @@ impl Game<'_> {
             .get()
             .cloned()
             .unwrap_or_else(|| self.vanilla_root());
-        let jars = horizon_client::logging::game_home().join("jars");
-        Ok(Some(content_overlay(&base, &self.mods, &jars)?.root))
+        let overlay = if let Some(paths) = self.options.solo_paths.as_ref() {
+            content_overlay_at(
+                &base,
+                &self.mods,
+                &paths.cache().join("jars"),
+                paths.cache(),
+            )?
+        } else {
+            let jars = horizon_client::logging::game_home().join("jars");
+            content_overlay(&base, &self.mods, &jars)?
+        };
+        Ok(Some(overlay.root))
     }
 
     /// Lists the installed mods on the Mods page. Content mods load with the resources
     /// (`content_root`); native ones are built into the game (`native_hooks.rs`). Unsupported
     /// files get the same unreadable-file row as any other invalid package.
     pub(super) fn start_mods(&mut self) {
+        // Embedded vanilla sessions do not discover or load installed packages.
+        if self.options.solo_paths.is_some() {
+            return;
+        }
         let dir = Self::game_dir().join(mod_list::DIR);
         let mut paths = horizon_mod_package::find(&dir);
         paths.retain(|p| !self.mods.dev.contains(p));

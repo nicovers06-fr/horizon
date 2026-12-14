@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(super) resources: PathBuf,
+    pub(super) solo_paths: Option<Arc<crate::solo_paths::SoloPaths>>,
     pub(super) distance: i32,
     pub(super) distance_override: Option<i32>,
     pub(super) seed: i64,
@@ -184,19 +185,28 @@ impl Options {
         )?)
     }
     pub(super) fn from_launch(launch: LaunchArguments) -> Result<Option<Self>> {
-        let installation_side = launch.installation_side();
-        let jar_side = launch.jar_side();
-        let LaunchArguments { context, rest } = launch;
         let sibling = std::env::current_exe()?
             .parent()
             .ok_or("missing executable directory")?
             .join("resources");
+        let resources = if sibling.join("horizon-resources.json").exists() {
+            sibling
+        } else {
+            std::path::Path::new(".local/horizon-client").join(horizon_core::VANILLA_VERSION)
+        };
+        Self::from_launch_at(launch, resources)
+    }
+
+    pub(super) fn from_launch_at(
+        launch: LaunchArguments,
+        resources: std::path::PathBuf,
+    ) -> Result<Option<Self>> {
+        let installation_side = launch.installation_side();
+        let jar_side = launch.jar_side();
+        let LaunchArguments { context, rest } = launch;
         let mut o = Self {
-            resources: if sibling.join("horizon-resources.json").exists() {
-                sibling
-            } else {
-                std::path::Path::new(".local/horizon-client").join(horizon_core::VANILLA_VERSION)
-            },
+            solo_paths: None,
+            resources,
             distance: 12,
             distance_override: None,
             seed: 0,
@@ -400,12 +410,32 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_mod_package::selection::ModSelectionContext;
 
     fn limit(args: &[&str]) -> Option<Duration> {
         Options::parse(args.iter().map(|arg| arg.to_string()))
             .unwrap()
             .unwrap()
             .time_limit()
+    }
+
+    #[test]
+    fn embedded_launch_uses_the_hosts_prepared_resource_path() {
+        let home = std::env::temp_dir().join("horizon-embedded-options-test");
+        let resources = home.join("prepared");
+        let launch = LaunchArguments {
+            context: ModSelectionContext {
+                game_dir: home.clone(),
+                home,
+                dev_mods: Vec::new(),
+            },
+            rest: vec![Argument::Switch("--headless".to_owned())],
+        };
+        let options = Options::from_launch_at(launch, resources.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(options.resources, resources);
+        assert!(options.headless);
     }
 
     /// Upstream's regression: a control-socket run must not outlive its explicit deadline.

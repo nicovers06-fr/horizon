@@ -657,8 +657,13 @@ pub(super) fn load_resources(
         log::warn!(
             "Horizon: resource packs failed to load ({failure}); using the default resources"
         );
-        pack_error = Some(failure);
         can_rollback = false;
+        // The embedded host uses a strict prepared pack and private cache.
+        // Never roll back to a ResourceRoot which would cache in its input.
+        if role == execution_role::ExecutionRole::IntegratedServer {
+            return Err(failure.into());
+        }
+        pack_error = Some(failure);
         root = vanilla_root.to_path_buf();
         resolved = client_reload::stage_runtime_sprites(
             horizon_assets::resource_source::ResourceRoot::directory(root.clone()),

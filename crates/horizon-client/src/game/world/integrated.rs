@@ -30,6 +30,7 @@ use horizon_protocol::connection::Pipe;
 use horizon_protocol::{crypto::offline_uuid, text::translatable};
 use std::{
     net::TcpListener,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, Ordering},
@@ -464,8 +465,8 @@ pub(super) struct Starting {
     pub(super) handle: Integrated,
     ready: Receiver<Ready>,
     player: String,
-    /// The save's folder in `saves/`, for the world icon once joined.
-    folder: String,
+    /// The exact world directory used by the server, for the world icon.
+    world: PathBuf,
     /// `Minecraft.doWorldLoad`'s `newWorld`: the loading screen stays 500 ms
     /// once the level is ready.
     new_world: bool,
@@ -474,6 +475,7 @@ pub(super) struct Starting {
 /// The world to open and the player who owns it.
 struct Launch {
     folder: String,
+    world: PathBuf,
     rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
     name: Option<String>,
     seed: Option<i64>,
@@ -557,7 +559,9 @@ impl Game<'_> {
         let owner = auth
             .as_ref()
             .map_or_else(|| offline_uuid(&player), |a| a.uuid);
+        let world = std::env::current_dir()?.join("saves").join(folder);
         let launch = Launch {
+            world: world.clone(),
             rule_registry: rule_registry.clone(),
             folder: folder.to_owned(),
             name: name.map(str::to_owned),
@@ -582,23 +586,10 @@ impl Game<'_> {
                 }))
             }),
         };
-        let mut options = self.options.clone();
-        // A server without a console: no local player, no window, no control socket.
-        // Compatibility for gameplay checks outside startup/world loading.
-        options.dedicated = Some(Vec::new());
-        options.execution_role = ExecutionRole::IntegratedServer;
-        options.control = None;
-        options.benchmark = None;
-        options.frames = None;
-        options.world_frames = None;
-        options.report = None;
-        options.server = None;
-        options.world = None;
         self.join_world_rest()?;
         // The window plays against the world's own biome table (its chunks
         // carry the packs' ids past the built-in list, `set_registries`
         // names them through it), as the server thread's copy does.
-        let world = std::env::current_dir()?.join("saves").join(folder);
         let enabled_features = horizon_client::save::Level::read(&world)
             .map(|l| l.enabled_features)
             .unwrap_or_default();
@@ -610,79 +601,20 @@ impl Game<'_> {
             &self.pack.additional_data,
         ));
         self.world_biomes_base = self.world_biomes.clone();
-        let (res, pack, settings, command_harness_scheduled_tick_range) = (
+        let (handle, ready) = spawn_integrated(
             self.res.clone(),
             self.pack.clone(),
+            self.options.clone(),
             self.settings.clone(),
+            launch,
             self.command_harness_scheduled_tick_range,
-        );
-        horizon_client::parallel::set_setting(settings.horizon.parallel_tick);
-        let flags = Arc::new(Flags::default());
-        flags
-            .render_distance
-            .store(settings.render_distance, Ordering::Relaxed);
-        flags
-            .simulation_distance
-            .store(settings.simulation_distance, Ordering::Relaxed);
-        flags
-            .entity_distance
-            .store(settings.entity_distance.to_bits(), Ordering::Relaxed);
-        flags
-            .legacy_rules
-            .store(self.pvp_legacy_rules(), Ordering::Relaxed);
-        let (ready_tx, ready) = channel();
-        let (tasks, server_tasks) = channel();
-        let server_flags = flags.clone();
-        let run_server = move |_: &()| {
-            let _finished = Finished(server_flags.clone());
-            // MinecraftServer.spin's Thread.setPriority(8).
-            horizon_threads::favour_current();
-            // A core of its own, its SMT sibling left empty, while it runs.
-            let _core = take_server_core();
-            let result = serve(
-                &res,
-                pack,
-                options,
-                settings,
-                launch,
-                command_harness_scheduled_tick_range,
-                server_flags.clone(),
-                server_tasks,
-                &ready_tx,
-            );
-            if let Err(e) = result {
-                log::error!("Horizon: integrated server: {e}");
-                *server_flags.failure.lock().unwrap() = Some(e.to_string());
-                let _ = ready_tx.send(Err(e.to_string()));
-            }
-        };
-        // Production installations are process-wide. A test installation is scoped
-        // to its owning thread; the real server thread must inherit that snapshot.
-        #[cfg(test)]
-        let run_server = mod_api::testing::inherit_mods(run_server);
-        let thread = std::thread::Builder::new()
-            .name(horizon_client::crash::INTEGRATED_SERVER_THREAD.into())
-            .stack_size(server_thread_stack())
-            .spawn(move || run_server(&()))?;
-        let emergency_flags = flags.clone();
-        let server_id = thread.thread().id();
-        let emergency_save = horizon_client::crash::on_emergency_save(move || {
-            emergency_flags.emergency_save(server_id, Duration::from_secs(30));
-        });
-        let handle = Integrated {
-            emergency_save: Some(emergency_save),
-            flags,
-            thread: Some(thread),
-            tasks,
-            world_name: String::new(),
-            save_folder: folder.to_owned(),
-            rule_registry,
-        };
+            self.pvp_legacy_rules(),
+        )?;
         self.integrated_starting = Some(Starting {
             handle,
             ready,
             player,
-            folder: folder.to_owned(),
+            world,
             new_world,
         });
         // Harnesses, control scripts and runs without a window go on with the world open.
@@ -727,7 +659,7 @@ impl Game<'_> {
         let Some(Starting {
             mut handle,
             player,
-            folder,
+            world,
             new_world,
             ..
         }) = self.integrated_starting.take()
@@ -735,7 +667,7 @@ impl Game<'_> {
             return Ok(());
         };
         handle.world_name = world_name;
-        self.server_packs_world_pack(&folder);
+        self.server_packs_world_pack(&world);
         self.connect_local(pipe, &player)?;
         if let Some(r) = self.remote.as_mut() {
             // `new LevelLoadTracker(newWorld ? 500L : 0L)`.
@@ -748,10 +680,7 @@ impl Game<'_> {
         // IntegratedServer.getWorldScreenshotFile: the client grabs the frame
         // the Select World list shows, and needs the save folder for it.
         self.world_icon = Some(WorldIcon {
-            path: std::env::current_dir()?
-                .join("saves")
-                .join(&folder)
-                .join("icon.png"),
+            path: world.join("icon.png"),
             last_attempt: None,
         });
         self.integrated = Some(handle);
@@ -1028,9 +957,7 @@ impl Game<'_> {
         opening: Opening,
     ) -> Result<()> {
         // The mods' server configs, read before the server starts.
-        if let Ok(dir) = std::env::current_dir() {
-            self.native_configs_server_start(&dir.join("saves").join(&launch.folder), false);
-        }
+        self.native_configs_server_start(&launch.world, false);
         let prepared = self.prepare_early_game_rules(opening.world?)?;
         self.native_server_about_to_start(false);
         // An integrated server has no server.properties: the built-in handler answers.
@@ -1073,7 +1000,11 @@ impl Game<'_> {
         let owner = launch.owner;
         let published = flags.clone();
         let local_players = flags.clone();
-        let online = horizon_client::lan::OnlineMode::lan();
+        let online = if self.options.solo_paths.is_none() {
+            horizon_client::lan::OnlineMode::lan()
+        } else {
+            None
+        };
         // Services.profileKeySignatureValidator: the integrated server checks its players'
         // chat keys against the services' keys, so signed chat stays signed when the world
         // is opened to the LAN. IntegratedServer keeps MinecraftServer.enforceSecureProfile's
@@ -1548,6 +1479,126 @@ impl Game<'_> {
     }
 }
 
+/// Start the real integrated worker independently of the desktop window's
+/// login, biome tables and renderer. The host owns the handle and may take the
+/// local Pipe once the actual server prepares its world.
+fn spawn_integrated(
+    res: Arc<Resources>,
+    pack: PackResources,
+    mut options: Options,
+    settings: Settings,
+    launch: Launch,
+    command_harness_scheduled_tick_range: bool,
+    legacy_rules: bool,
+) -> Result<(Integrated, Receiver<Ready>)> {
+    // A server without a console: no local player, no window, no control socket.
+    options.dedicated = Some(Vec::new());
+    options.execution_role = ExecutionRole::IntegratedServer;
+    options.control = None;
+    options.benchmark = None;
+    options.frames = None;
+    options.world_frames = None;
+    options.report = None;
+    options.server = None;
+    options.world = None;
+    horizon_client::parallel::set_setting(settings.horizon.parallel_tick);
+    let flags = Arc::new(Flags::default());
+    let save_folder = launch.folder.clone();
+    let rule_registry = launch.rule_registry.clone();
+    flags
+        .render_distance
+        .store(settings.render_distance, Ordering::Relaxed);
+    flags
+        .simulation_distance
+        .store(settings.simulation_distance, Ordering::Relaxed);
+    flags
+        .entity_distance
+        .store(settings.entity_distance.to_bits(), Ordering::Relaxed);
+    flags.legacy_rules.store(legacy_rules, Ordering::Relaxed);
+    let (ready_tx, ready) = channel();
+    let (tasks, server_tasks) = channel();
+    let server_flags = flags.clone();
+    let run_server = move |_: &()| {
+        let _finished = Finished(server_flags.clone());
+        // MinecraftServer.spin's Thread.setPriority(8).
+        horizon_threads::favour_current();
+        // A core of its own, its SMT sibling left empty, while it runs.
+        let _core = take_server_core();
+        let result = serve(
+            &res,
+            pack,
+            options,
+            settings,
+            launch,
+            command_harness_scheduled_tick_range,
+            server_flags.clone(),
+            server_tasks,
+            &ready_tx,
+        );
+        if let Err(e) = result {
+            log::error!("Horizon: integrated server: {e}");
+            *server_flags.failure.lock().unwrap() = Some(e.to_string());
+            let _ = ready_tx.send(Err(e.to_string()));
+        }
+    };
+    // Production installations are process-wide. A test installation is scoped
+    // to its owning thread; the real server thread must inherit that snapshot.
+    #[cfg(test)]
+    let run_server = mod_api::testing::inherit_mods(run_server);
+    let thread = std::thread::Builder::new()
+        .name(horizon_client::crash::INTEGRATED_SERVER_THREAD.into())
+        .stack_size(server_thread_stack())
+        .spawn(move || run_server(&()))?;
+    let emergency_flags = flags.clone();
+    let server_id = thread.thread().id();
+    let emergency_save = horizon_client::crash::on_emergency_save(move || {
+        emergency_flags.emergency_save(server_id, Duration::from_secs(30));
+    });
+    let handle = Integrated {
+        emergency_save: Some(emergency_save),
+        flags,
+        thread: Some(thread),
+        tasks,
+        world_name: String::new(),
+        save_folder,
+        rule_registry,
+    };
+    Ok((handle, ready))
+}
+
+/// Same worker as the desktop window, for an existing app-private save.
+pub(super) fn spawn_embedded(
+    res: Arc<Resources>,
+    pack: PackResources,
+    options: Options,
+    settings: Settings,
+    player: String,
+) -> Result<(Integrated, Receiver<Ready>)> {
+    let paths = options
+        .solo_paths
+        .as_ref()
+        .ok_or("missing embedded solo paths")?;
+    let world = paths.world().to_owned();
+    let folder = world
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid embedded save name")?
+        .to_owned();
+    let launch = Launch {
+        world,
+        folder,
+        rule_registry: Arc::new(crate::game::api_values::game_rule_registry()),
+        name: paths.is_new_world().then(|| "Horizon".to_owned()),
+        seed: None,
+        creative: false,
+        create: None,
+        owner: offline_uuid(&player),
+        player,
+        owner_profile: None,
+    };
+    spawn_integrated(res, pack, options, settings, launch, false, false)
+}
+
 /// The server thread: a game of its own over the shared resources.
 #[allow(clippy::too_many_arguments)]
 fn serve(
@@ -1564,7 +1615,8 @@ fn serve(
     // The world prepares, and the registries the server sends are read, on
     // helper threads while this one builds the server's own Game: none of
     // them reads what another makes (`integrated_open` takes them up).
-    let world = WorldRequest::new(
+    let world = WorldRequest::at_root(
+        launch.world.clone(),
         &launch.folder,
         launch.name.as_deref(),
         launch.seed,
@@ -1572,19 +1624,16 @@ fn serve(
         launch.create.as_ref(),
         launch.rule_registry.clone(),
     )
-    // `IntegratedServer.setSingleplayerProfile`: the account this world belongs to
-    // (an older world's offline owner moves to it at open).
-    .map(|request| request.owned_by(&launch.player, launch.owner))
-    .and_then(|request| {
-        WorldLoader::start(
-            request,
-            res.clone(),
-            pack.clone(),
-            options.clone(),
-            settings.clone(),
-            flags.upgrade.clone(),
-        )
-    });
+    // `IntegratedServer.setSingleplayerProfile`: the account this world belongs to.
+    .owned_by(&launch.player, launch.owner);
+    let world = WorldLoader::start(
+        world,
+        res.clone(),
+        pack.clone(),
+        options.clone(),
+        settings.clone(),
+        flags.upgrade.clone(),
+    );
     let opening = Opening {
         world,
         sync: preload_sync_data(&res.core.item_data),

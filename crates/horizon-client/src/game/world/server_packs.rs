@@ -18,7 +18,7 @@ use horizon_client::{
 use horizon_core::jmath;
 use horizon_protocol::{packets::configuration::ResourcePackPush, servers};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError},
 };
 
@@ -247,11 +247,8 @@ impl Game<'_> {
     /// `WorldOpenFlows.loadBundledResourcePack`: a world's own
     /// `resourcepacks/resources.zip` is pushed as a local pack before the world
     /// connects, after `configureForLocalWorld` so the pack is accepted at once.
-    pub(super) fn server_packs_world_pack(&mut self, folder: &str) {
-        let path = saves()
-            .join(folder)
-            .join("resourcepacks")
-            .join("resources.zip");
+    pub(super) fn server_packs_world_pack(&mut self, world: &Path) {
+        let path = world.join("resourcepacks").join("resources.zip");
         if path.is_file() {
             self.server_packs.packs.local_world();
             self.server_packs.packs.push_local(WORLD_PACK_ID, path);

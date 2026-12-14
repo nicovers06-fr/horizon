@@ -106,6 +106,13 @@ impl Game<'_> {
     pub(super) fn game_dir() -> std::path::PathBuf {
         std::env::current_dir().unwrap_or_default()
     }
+    /// Game-local data for the window or the app-private embedded server.
+    pub(super) fn instance_data_dir(&self) -> std::path::PathBuf {
+        self.options
+            .solo_paths
+            .as_ref()
+            .map_or_else(Self::game_dir, |paths| paths.private_root().to_owned())
+    }
     /// `shaderpacks/` in the game folder.
     pub(super) fn shader_packs_dir() -> std::path::PathBuf {
         Self::game_dir().join(horizon_client::shader_pack_list::DIR)

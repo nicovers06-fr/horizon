@@ -84,12 +84,7 @@ impl Game<'_> {
             if !debug_stick {
                 self.predict_break(hit.pos, state, seq);
             }
-            self.send(S::PlayerAction(play::PlayerAction {
-                action: 0,
-                pos: hit.pos,
-                direction: face,
-                sequence: seq,
-            }));
+            self.send(play::block_input::start_destroy(hit.pos, face, seq));
             if let Some(r) = self.remote.as_mut() {
                 r.destroy_delay = 5;
             }

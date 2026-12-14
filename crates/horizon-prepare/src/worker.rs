@@ -28,8 +28,14 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn new(run: &Run, name: &str, classes: &Path, cp: &str) -> Result<Self, String> {
-        let mut command = java::command(&run.jdk.java);
+    pub(crate) fn new(
+        jdk: &java::Jdk,
+        local: &Path,
+        name: &str,
+        classes: &Path,
+        cp: &str,
+    ) -> Result<Self, String> {
+        let mut command = java::command(&jdk.java);
         command.args(java::BATCH_OPTIONS).args([
             "-Xmx2G",
             "-cp",
@@ -41,10 +47,10 @@ impl Worker {
             ),
             "dev.horizonlab.parity.PrepareWorker",
         ]);
-        let log = run.local.join(format!("{name}-worker.log"));
+        let log = local.join(format!("{name}-worker.log"));
         // Vanilla's code logs relative to the working directory (logs/): in the scratch, as
         // `Run::run`.
-        Self::spawn(command, &log, &run.local)
+        Self::spawn(command, &log, local)
     }
 
     fn spawn(mut command: Command, log: &Path, dir: &Path) -> Result<Self, String> {

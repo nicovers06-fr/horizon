@@ -20,6 +20,13 @@ ORIGINAL_JDK_TOOLS = {
     # Original generator of the Java character tables: calls only the public Character API and prints ranges; no JDK implementation source.
     "tools/JavaCharacterTables.java",
     "tests/java/JfrFixture.java",
+    # Original Android process diagnostic; only SDK APIs, no game code.
+    "tools/android-export-probe/ProbeActivity.java",
+    "tools/android-export-probe/WorkerProbe.java",
+    "tools/android-jdk-smoke/JvmSmokeActivity.java",
+    "tools/android-jdk-smoke/RuntimeSmoke.java",
+    # Original Android setup UI using framework widgets, not game implementation.
+    "packaging/xr-probe/android/java/fr/nicovers06/horizonxr/setup/SetupActivity.java",
     # HISTORY-ONLY: this original comparison driver is no longer in the current tree.
     # Keep its old path allowed so --history/--pre-push accept its legitimate historical addition.
     "tools/refactors/api-pr3/JsonNbtOracle.java",

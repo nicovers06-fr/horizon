@@ -65,3 +65,63 @@ pub fn main() {
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
+
+/// A worker sized and checked using the same policy as the desktop game.
+#[doc(hidden)]
+pub use horizon_guest_stack::spawn as spawn_solo_worker;
+
+pub use horizon_client::assets::RenderAssets;
+pub use horizon_client::game::embedded_solo::{SoloEngine, SoloGeometry, SoloSession};
+pub use horizon_client::game::solo_play::{SoloHit, SoloPlay, SoloPose, SoloReplica};
+pub use horizon_client::solo_paths::SoloPaths;
+
+/// Prepare a standalone offline solo engine on the caller's worker thread.
+/// The host stages its own private copy and prepared resources first; this
+/// neither launches the desktop UI nor loads installed mods.
+pub fn prepare_embedded_solo(paths: SoloPaths) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        false,
+        &[],
+    )
+}
+
+#[doc(hidden)]
+pub fn prepare_embedded_solo_with_default_art(
+    paths: SoloPaths,
+    textures: &[(&str, &[u8])],
+) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    prepare_embedded_solo_with_default_art_traced(paths, textures, |_| {})
+}
+
+#[doc(hidden)]
+pub fn prepare_embedded_solo_with_default_art_traced(
+    paths: SoloPaths,
+    textures: &[(&str, &[u8])],
+    stage: impl FnMut(&'static str),
+) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize_traced(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        false,
+        textures,
+        stage,
+    )
+}
+
+/// Developer entry point for the desktop content-only package pipeline. Mod
+/// switches and packages are read only from the caller-owned private copy.
+/// Native and Wasm modules are never loaded. Hosts must not offer this mode
+/// to players until their renderer and inventory can represent mod content.
+#[doc(hidden)]
+pub fn prepare_embedded_solo_with_data_mods(
+    paths: SoloPaths,
+) -> Result<SoloEngine, Box<dyn std::error::Error>> {
+    SoloEngine::initialize(
+        paths,
+        horizon_mod_host::install_embedded_solo_platform,
+        true,
+        &[],
+    )
+}

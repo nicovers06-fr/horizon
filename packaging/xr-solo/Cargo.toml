@@ -1,0 +1,69 @@
+[package]
+name = "horizon-xr-probe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+build = "../xr-probe/build.rs"
+license = "LGPL-3.0-or-later"
+publish = false
+
+# The probe does not introduce Vulkan/Android dependencies into the desktop game.
+[workspace]
+
+[lib]
+path = "../xr-probe/src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["horizon-live-solo"]
+horizon-live-solo = ["horizon-solo-wire", "dep:horizon-game", "dep:horizon-prepare"]
+horizon-render-probe = ["dep:wgpu", "dep:pollster"]
+horizon-terrain-probe = ["horizon-render-probe"]
+horizon-world-probe = ["horizon-terrain-probe"]
+horizon-chunk-probe = ["horizon-world-probe", "dep:horizon-world", "dep:horizon-core", "dep:rustix"]
+horizon-mesh-probe = ["horizon-chunk-probe", "dep:horizon-assets", "dep:bytemuck", "dep:zip", "dep:getrandom", "dep:jni", "dep:raw-window-handle"]
+
+# Developer bridge to the native client's local Play transport; not in the demo APK.
+horizon-solo-wire = ["horizon-mesh-probe", "dep:horizon-protocol"]
+
+horizon-startup-diagnostics = ["horizon-mesh-probe"]
+
+# Use the exact Vulkan HAL and shader parser that Horizon's main renderer uses.
+[patch.crates-io]
+libmimalloc-sys = { path = "../../third_party/libmimalloc-sys" }
+wgpu-hal = { path = "../../third_party/wgpu-hal" }
+naga = { path = "../../third_party/naga" }
+
+[dependencies]
+horizon-game = { path = "../../crates/horizon-game", optional = true, default-features = false }
+horizon-prepare = { path = "../../crates/horizon-prepare", optional = true, features = ["official-https"] }
+getrandom = { version = "0.4", optional = true }
+zip = { version = "9.9", default-features = false, features = ["deflate"], optional = true }
+bytemuck = { version = "1.24", optional = true }
+horizon-assets = { path = "../../crates/horizon-assets", optional = true }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"], optional = true }
+horizon-core = { path = "../../crates/horizon-core", optional = true }
+horizon-world = { path = "../../crates/horizon-world", optional = true }
+horizon-protocol = { path = "../../crates/horizon-protocol", optional = true }
+anyhow = "1"
+ash = { version = "0.38", default-features = false, features = ["loaded", "debug"] }
+glam = "0.30"
+openxr = "=0.22.0"
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"], optional = true }
+pollster = { version = "0.4", optional = true }
+raw-window-handle = { version = "0.6.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ctrlc = "3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+jni = { version = "0.22.4", optional = true }
+android_logger = "0.15"
+log = "0.4"
+
+[build-dependencies]
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
+
+[dev-dependencies]
+naga = { version = "=30.0.1", features = ["wgsl-in"] }

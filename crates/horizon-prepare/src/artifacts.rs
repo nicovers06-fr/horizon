@@ -38,7 +38,10 @@ pub struct Lock {
 
 impl Lock {
     pub fn read(root: &Path) -> Result<Lock, String> {
-        let json = read_json(&root.join("research-lock.json"))?;
+        Self::from_json(root, read_json(&root.join("research-lock.json"))?)
+    }
+
+    pub(crate) fn from_json(root: &Path, json: Value) -> Result<Self, String> {
         let game = json
             .get("minecraft")
             .ok_or("research-lock.json has no minecraft")?;
@@ -69,7 +72,7 @@ impl Lock {
         })
     }
 
-    fn pin(&self, key: &str) -> Result<&str, String> {
+    pub(crate) fn pin(&self, key: &str) -> Result<&str, String> {
         self.json
             .get("minecraft")
             .and_then(|m| m.get(key))
@@ -78,7 +81,7 @@ impl Lock {
     }
 
     /// Mojang republishes a version JSON for asset-index changes; every known one is accepted.
-    fn manifest_accepted(&self, checksum: &str) -> bool {
+    pub(crate) fn manifest_accepted(&self, checksum: &str) -> bool {
         self.pin("manifest_sha1").is_ok_and(|pin| pin == checksum)
             || self.listed("accepted_manifest_sha1", checksum)
     }

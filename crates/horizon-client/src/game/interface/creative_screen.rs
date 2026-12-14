@@ -245,8 +245,10 @@ impl Game<'_> {
                     let Some(stack) = items.get((first + r) * 9 + c).filter(|s| s.count > 0) else {
                         continue;
                     };
-                    let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 18.0 + r as f32 * 18.0);
-                    let over = hovered_slot == Some(Creative::DISPLAY + r * 9 + c);
+                    let slot = Creative::DISPLAY + r * 9 + c;
+                    let (x, y) = Creative::tab_slot_position(slot).expect("creative display slot");
+                    let (x, y) = (ox + x, oy + y);
+                    let over = hovered_slot == Some(slot);
                     if over {
                         self.draw_slot_highlight(batch, false, x, y);
                     }
@@ -259,7 +261,8 @@ impl Game<'_> {
             }
             let drag = self.drag_view();
             for c in 0..9 {
-                let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 112.0);
+                let (x, y) = Creative::tab_slot_position(c).expect("creative hotbar slot");
+                let (x, y) = (ox + x, oy + y);
                 let over = hovered_slot == Some(c);
                 if over {
                     self.draw_slot_highlight(batch, false, x, y);

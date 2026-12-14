@@ -1,0 +1,80 @@
+name: XR Android OpenJDK source build
+
+on:
+  push:
+    branches: [feat/native-vr-bootstrap]
+    paths:
+      - ".github/workflows/xr-android-openjdk.yml"
+      - "tools/android-export-probe/build-openjdk.sh"
+      - "tools/android-export-probe/prepare-openjdk-source.py"
+      - "tools/android-export-probe/check-runtime.py"
+      - "tools/android-export-probe/test-runtime.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xr-android-openjdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64:
+    if: github.repository == 'nicovers06-fr/horizon' && github.ref == 'refs/heads/feat/native-vr-bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test the static ABI gate
+        run: python3 tools/android-export-probe/test-runtime.py
+      - name: Install host configuration tools and cross toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            autoconf m4 clang libfontconfig-dev libcups2-dev pkg-config
+          # Official Linux r28c archive: https://github.com/android/ndk/wiki/Unsupported-Downloads
+          archive="$RUNNER_TEMP/android-ndk-r28c-linux.zip"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 300 --retry 2 --output "$archive" \
+            https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+          printf '%s  %s\n' a7b54a5de87fecd125a17d54f73c446199e72a64 "$archive" | sha1sum --strict -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          rm -- "$archive"
+      - name: Build ARM64 from pinned sources
+        run: |
+          set -o pipefail
+          tools/android-export-probe/build-openjdk.sh --build \
+            "$RUNNER_TEMP/xr-jdk-source" "$RUNNER_TEMP/android-ndk-r28c" \
+            2>&1 | tee "$RUNNER_TEMP/xr-openjdk-build.log"
+      - name: Keep build diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xr-openjdk-build-log
+          path: |
+            ${{ runner.temp }}/xr-openjdk-build.log
+            ${{ runner.temp }}/xr-jdk-source/openjdk/config.log
+            ${{ runner.temp }}/xr-jdk-source/openjdk/build/android-arm64/config.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Record provenance and corresponding sources
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/xr-jdk-source"
+          save="$RUNNER_TEMP/xr-openjdk-result"
+          mkdir "$save"
+          cp "$w/SOURCE.txt" "$w/applied-openjdk-android.diff" "$save/"
+          cp tools/android-export-probe/{build-openjdk.sh,prepare-openjdk-source.py,check-runtime.py} "$save/"
+          git -C "$w/openjdk" archive --format=tar --prefix=openjdk-base/ HEAD | gzip -n > "$save/openjdk-base.tar.gz"
+          tar -C "$w/openjdk/build/android-arm64/images" -czf "$save/openjdk25-android-arm64-candidate.tar.gz" jdk
+          (cd "$save" && sha256sum ./*.tar.gz ./*.diff ./*.py ./*.sh SOURCE.txt > SHA256SUMS)
+      - name: Keep candidate for separate device validation
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xr-openjdk25-android-arm64-source-candidate
+          path: ${{ runner.temp }}/xr-openjdk-result/
+          if-no-files-found: error
+          retention-days: 7

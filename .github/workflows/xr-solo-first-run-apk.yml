@@ -1,0 +1,152 @@
+name: XR Solo first-run APK assembly
+
+on:
+  push:
+    branches: [feat/native-vr-bootstrap]
+    paths:
+      - ".github/workflows/xr-solo-first-run-apk.yml"
+      - "tools/android-jdk-smoke/stage-jvm.sh"
+      - "tools/android-jdk-smoke/make-world-fixture.py"
+      - "crates/horizon-client/src/game/runtime/solo_replica.rs"
+      - "packaging/xr-probe/android/**"
+      - "packaging/xr-probe/src/**"
+      - "packaging/xr-probe/build.rs"
+      - "packaging/xr-solo/**"
+      - "crates/horizon-client/src/game/runtime/embedded_solo.rs"
+      - "crates/horizon-client/src/game/runtime/solo_play.rs"
+      - "research-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: xr-solo-first-run-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assembly:
+    if: github.repository == 'nicovers06-fr/horizon' && github.ref == 'refs/heads/feat/native-vr-bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.97.0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Android toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.0 --profile minimal --target aarch64-linux-android
+          sdkmanager="${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.3.13750724' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify the APK envelope against the installed AAPT2
+        run: |
+          TEST_AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2" \
+          TEST_ANDROID_PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar" \
+          python3 packaging/xr-probe/android/test-first-run-payload.py
+      - name: Verify the original Android runtime and boot JDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16662414291/zip" > candidate.zip
+          echo "c52a6268ff744768f476d707d1912cca5530cb987604a492e5bf9ad102aad616  candidate.zip" | sha256sum -c
+          unzip -q candidate.zip -d candidate
+          (cd candidate && sha256sum -c SHA256SUMS)
+          mkdir bionic
+          tar xf candidate/openjdk25-android-arm64-candidate.tar.gz -C bionic
+          curl -fLSs --proto '=https' --proto-redir '=https' --retry 2 --max-time 240 \
+            'https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz' \
+            -o host-jdk.tgz
+          echo "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0  host-jdk.tgz" | sha256sum -c
+          mkdir boot-jdk
+          tar xf host-jdk.tgz -C boot-jdk --strip-components=1
+          printf 'JAVA_HOME=%s/boot-jdk\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf '%s/boot-jdk/bin\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Stage only Horizon exporter source and verified classes
+        run: |
+          set -euo pipefail
+          python3 tools/check_public_tree.py
+          test ! -e .local && test ! -e exporters
+          data=$(mktemp -d "$RUNNER_TEMP/solo-exporter-inputs.XXXXXXXX")
+          trap 'rm -rf -- "$data" .local exporters' EXIT
+          python3 tools/android-jdk-smoke/fetch-core.py "$data"
+          # Exercise the actual in-app acquisition planner against both pinned
+          # metadata files without retaining official assets in artifacts.
+          curl -fSs --proto '=https' --max-time 30 \
+            'https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json' \
+            -o "$data/first-run-version.json"
+          curl -fSs --proto '=https' --max-time 30 \
+            'https://piston-meta.mojang.com/v1/packages/e787e8afd149a4cefa89d341b91f5aed8f5d93a0/34.json' \
+            -o "$data/first-run-asset-index.json"
+          cargo +1.97.0 run --locked -p horizon-prepare --example official_input_plan -- \
+            research-lock.json "$data/first-run-version.json" "$data/first-run-asset-index.json"
+          cargo +1.97.0 run --locked -p horizon-prepare --bin horizon-prepare -- \
+            --prepare --root "$PWD" --minecraft-dir "$data/minecraft" --server-jar "$data/server.jar" \
+            --output "$data/prepared"
+          # Use the same shipped scene against the real embedded server before
+          # spending time assembling an APK. Do not retain the fixture or assets.
+          python3 tools/android-jdk-smoke/make-world-fixture.py "$data" --survival
+          mkdir -p "$data/home/"{data,config,cache}
+          XR_E2E_RESOURCES="$data/prepared" XR_E2E_PRIVATE="$data/smoke-survival" \
+            HORIZON_HOME="$data/home/game" HORIZON_LAUNCHER_HOME="$data/home/launcher" \
+            HORIZON_NO_AUDIO=1 HORIZON_LAUNCHER_NO_SELF_UPDATE=1 \
+            XDG_DATA_HOME="$data/home/data" XDG_CONFIG_HOME="$data/home/config" XDG_CACHE_HOME="$data/home/cache" \
+            cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib \
+              live_solo::survival_ray_places_owned_block_then_mines_it -- --ignored --exact --nocapture
+          bundles=(.local/exporters/*)
+          [[ ${#bundles[@]} == 1 && -d "${bundles[0]}/client" && -d "${bundles[0]}/server" ]]
+          # The compiler scratch bundle has client.log/server.log too.
+          # Stage only checked class trees and their matching manifest.
+          mkdir exporters
+          cp -a "${bundles[0]}/client" "${bundles[0]}/server" "${bundles[0]}/manifest.json" exporters/
+          cargo +1.97.0 run --locked -p horizon-prepare --example stage_android_exporters -- \
+            "$PWD" "$RUNNER_TEMP/verified-horizon-exporters"
+      - name: Link and align the real Android Solo APK (no signing secrets)
+        env:
+          XR_HORIZON_LIVE_SOLO: '1'
+          XR_HORIZON_FIRST_RUN_PAYLOAD: '1'
+          XR_UNSIGNED_FIRST_RUN: '1'
+        run: |
+          set -euo pipefail
+          export XR_REVIEWED_ANDROID_JVM="$RUNNER_TEMP/bionic/jdk"
+          export XR_VERIFIED_EXPORTER_RELEASE="$RUNNER_TEMP/verified-horizon-exporters"
+          bash packaging/xr-probe/android/build-apk.sh "$RUNNER_TEMP/solo-apk"
+          cd "$RUNNER_TEMP/solo-apk"
+          apk=horizon-xr-solo-first-run-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" > manifest.txt
+          grep -F 'fr.nicovers06.horizonxr.setup.SetupActivity' manifest.txt
+          grep -F 'android.permission.INTERNET' manifest.txt
+          grep -F "package: name='fr.nicovers06.horizonxrrenderprobe'" manifest.txt
+          python3 "$GITHUB_WORKSPACE/packaging/xr-probe/android/verify-first-run-apk.py" "$apk"
+          sha256sum "$apk" > SHA256SUMS
+      - name: Keep the verified unsigned package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: horizon-xr-solo-first-run-unsigned
+          path: ${{ runner.temp }}/solo-apk/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Keep corresponding source and compiler provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: horizon-first-run-corresponding-openjdk-source
+          path: |
+            ${{ runner.temp }}/candidate/openjdk-base.tar.gz
+            ${{ runner.temp }}/candidate/applied-openjdk-android.diff
+            ${{ runner.temp }}/candidate/SOURCE.txt
+            ${{ runner.temp }}/candidate/*.sh
+            ${{ runner.temp }}/candidate/*.py
+            ${{ runner.temp }}/candidate/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

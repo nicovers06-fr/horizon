@@ -17,8 +17,14 @@ mod files;
 mod inventory;
 pub mod java;
 pub mod launch_api;
+#[cfg(feature = "official-https")]
+pub mod official_https;
+pub mod official_inputs;
 mod pool;
 pub mod pyjson;
+pub mod runtime;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub mod runtime_process;
 mod sounds;
 mod survival;
 mod worker;
@@ -166,13 +172,57 @@ fn mkdir(path: &Path) -> Result<(), String> {
 /// The lock file each preparation holds in the folders it writes (`LOCK`).
 pub const LOCK: &str = ".horizon-prepare.lock";
 
+// Rust 1.97's File locking methods do not support Android. Linux uses
+// the same flock implementation here so the native path is exercised by CI.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn preparation_flock(file: &fs::File, operation: libc::c_int) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: the live File owns a valid fd for the duration of the call.
+        if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+fn try_preparation_lock(file: &fs::File) -> Result<(), fs::TryLockError> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_EX | libc::LOCK_NB).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            fs::TryLockError::WouldBlock
+        } else {
+            fs::TryLockError::Error(error)
+        }
+    });
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.try_lock()
+}
+
+fn wait_preparation_lock(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_EX);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.lock()
+}
+
+fn release_preparation_lock(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return preparation_flock(file, libc::LOCK_UN);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    file.unlock()
+}
+
 pub(crate) struct PreparationLock(fs::File);
 
 impl Drop for PreparationLock {
     fn drop(&mut self) {
         // Closing one descriptor does not release a Unix lock while a forked child
         // still holds another reference. End the preparation's lock explicitly.
-        let _ = self.0.unlock();
+        let _ = release_preparation_lock(&self.0);
     }
 }
 
@@ -189,14 +239,14 @@ pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<PreparationLock, String>
         .write(true)
         .open(&path)
         .map_err(error)?;
-    match file.try_lock() {
+    match try_preparation_lock(&file) {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
             log(&format!(
                 "Waiting for another horizon-prepare to finish with {}",
                 dir.display()
             ));
-            file.lock().map_err(error)?;
+            wait_preparation_lock(&file).map_err(error)?;
         }
         Err(fs::TryLockError::Error(e)) => return Err(error(e)),
     }
@@ -431,7 +481,7 @@ struct Run<'a> {
     root: PathBuf,
     local: PathBuf,
     resources: PathBuf,
-    jdk: java::Jdk,
+    engine: runtime::Engine<'a>,
     java_major: i64,
     server: PathBuf,
     client: PathBuf,
@@ -529,15 +579,22 @@ impl Run<'_> {
         } else {
             "server"
         });
-        if !matches!(
-            main,
-            "VanillaCommandParseOracle" | "VanillaCreativeTabsExporter"
-        ) && std::env::var_os("HORIZON_PREPARE_ISOLATED").is_none()
-        {
+        if let Some(jdk) = self.engine.desktop().filter(|_| {
+            !matches!(
+                main,
+                "VanillaCommandParseOracle" | "VanillaCreativeTabsExporter"
+            ) && std::env::var_os("HORIZON_PREPARE_ISOLATED").is_none()
+        }) {
             let name = ["server", "client", "server-blocks"][worker];
             let mut worker = self.workers[worker].lock().unwrap();
             if worker.is_none() {
-                *worker = Some(worker::Worker::new(self, name, &classes, classpath)?);
+                *worker = Some(worker::Worker::new(
+                    jdk,
+                    &self.local,
+                    name,
+                    &classes,
+                    classpath,
+                )?);
             }
             return worker.as_mut().unwrap().run(main, args, log_path);
         }
@@ -551,7 +608,7 @@ impl Run<'_> {
         all.extend_from_slice(args);
         // Vanilla's code in the exporters logs relative to the working directory (logs/): keep
         // that in the scratch, not where the preparer was started.
-        self.jdk.java(&all, Some(&self.local), log)
+        self.engine.execute(&all, &self.local, log)
     }
 
     /// Runs each exporter from the verified shared bundle, with output in
@@ -594,7 +651,7 @@ impl Run<'_> {
         let file = self.log_file(log)?;
         for main in mains {
             self.run(side, worker, heap, classpath, main, args, &file, log)
-                .map_err(|e| java::export_failure(fail(e), &self.jdk.java, log))?;
+                .map_err(|e| self.engine.describe_failure(fail(e), log))?;
         }
         (self.log)(&format!("Exported {what}{}", took(started)));
         Ok(())
@@ -603,7 +660,7 @@ impl Run<'_> {
 
 /// Prepares the resources; returns their folder (`resources_dir`).
 pub fn prepare(options: &Options, log: Log) -> Result<PathBuf, String> {
-    prepare_impl(options, log, &|_| {}, false)
+    prepare_impl(options, log, &|_| {}, false, None)
 }
 
 /// `prepare`, telling `progress` the fraction done as each stage begins, and 1 at the end.
@@ -612,12 +669,25 @@ pub fn prepare_with_progress(
     log: Log,
     progress: Progress,
 ) -> Result<PathBuf, String> {
-    prepare_impl(options, log, progress, false)
+    prepare_impl(options, log, progress, false, None)
+}
+
+/// Run preparation with a trusted launcher-provided runtime, without
+/// finding or launching desktop Java or javac in this process. Verified
+/// outputs follow the same format as `prepare`. The chosen runtime is
+/// responsible for isolation and cancellation of its preparation workers.
+pub fn prepare_with_runtime(
+    options: &Options,
+    log: Log,
+    progress: Progress,
+    runtime: &dyn runtime::ExportRuntime,
+) -> Result<PathBuf, String> {
+    prepare_impl(options, log, progress, false, Some(runtime))
 }
 
 /// Release build tool: compile and link-check only Horizon's original exporter classes.
 pub fn compile_exporters(options: &Options, log: Log) -> Result<PathBuf, String> {
-    prepare_impl(options, log, &|_| {}, true)
+    prepare_impl(options, log, &|_| {}, true, None)
 }
 
 fn prepare_impl(
@@ -625,17 +695,26 @@ fn prepare_impl(
     log: Log,
     progress: Progress,
     compile_only: bool,
+    supplied_runtime: Option<&dyn runtime::ExportRuntime>,
 ) -> Result<PathBuf, String> {
     let started = Instant::now();
     let root = &std::path::absolute(&options.root)
         .map_err(|e| format!("{}: {e}", options.root.display()))?;
     let lock = artifacts::Lock::read(root)?;
     // Java first: nothing below can finish without it, and the player should hear it at once.
-    let mut homes: Vec<PathBuf> = options.java_home.iter().cloned().collect();
-    homes.extend(java::minecraft_runtimes(
-        &artifacts::game_files(options.minecraft_dir.as_deref(), &lock.version).runtimes,
-    ));
-    let jdk = java::find_runtime(lock.java_major, &homes)?;
+    let engine = match supplied_runtime {
+        Some(runtime) => {
+            runtime.verify_version(lock.java_major)?;
+            runtime::Engine::Provided(runtime)
+        }
+        None => {
+            let mut homes: Vec<PathBuf> = options.java_home.iter().cloned().collect();
+            homes.extend(java::minecraft_runtimes(
+                &artifacts::game_files(options.minecraft_dir.as_deref(), &lock.version).runtimes,
+            ));
+            runtime::Engine::Desktop(java::find_runtime(lock.java_major, &homes)?)
+        }
+    };
     // The import and the exporters' scratch files.
     let _local_lock = hold_lock(&root.join(".local"), log)?;
     let reused = if options.import {
@@ -712,7 +791,7 @@ fn prepare_impl(
                 root: root.clone(),
                 local,
                 resources: resources.clone(),
-                jdk,
+                engine,
                 java_major: lock.java_major,
                 server: found.jars["server"].clone(),
                 client: found.jars["client"].clone(),
@@ -1200,8 +1279,8 @@ fn steps(
                     "out".into(),
                 ]
             };
-            run.jdk
-                .java(&args, Some(&datagen), &log)
+            run.engine
+                .execute(&args, &datagen, &log)
                 .map_err(|e| format!("{e} in the data generator; see {}", log_path.display()))?;
             let reports = datagen.join("out").join("reports");
             install_datagen_reports(root, &reports)?;
@@ -1713,6 +1792,48 @@ fn export_block_behavior(run: &Run, worker: usize, export: &Path) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_runtime_does_not_create_preparation_directories() {
+        struct WrongVersion;
+        impl runtime::ExportRuntime for WrongVersion {
+            fn verify_version(&self, major: i64) -> Result<(), String> {
+                assert_eq!(major, 25);
+                Err("runtime not compatible".into())
+            }
+
+            fn compile(&self, _: i64, _: &[String], _: &Path, _: &fs::File) -> Result<(), String> {
+                panic!("an incompatible runtime must not compile")
+            }
+
+            fn execute(&self, _: &[String], _: &Path, _: &fs::File) -> Result<(), String> {
+                panic!("an incompatible runtime must not run")
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("horizon-runtime-rejected-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.3","java_major":25}}"#,
+        )
+        .unwrap();
+        let options = Options {
+            root: dir.clone(),
+            import: true,
+            minecraft_dir: None,
+            server_jar: None,
+            java_home: None,
+            inputs: Default::default(),
+            output: Some(dir.join("resources")),
+        };
+        let result = prepare_with_runtime(&options, &|_| {}, &|_| {}, &WrongVersion);
+        let created_paths = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap_err(), "runtime not compatible");
+        assert_eq!(created_paths, 1);
+    }
 
     #[test]
     fn an_output_in_the_scratch_folder_is_one_folder_however_it_is_named() {
