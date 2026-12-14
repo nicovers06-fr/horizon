@@ -6,6 +6,7 @@ const RADIUS: f32 = BLOCK * 0.30;
 const HEIGHT: f32 = BLOCK * 1.80;
 const EPS: f32 = 0.001;
 const GRAVITY: f32 = 8.0;
+const TERMINAL_VELOCITY: f32 = -6.0;
 const JUMP_SPEED: f32 = 3.45;
 
 #[derive(Default)]
@@ -22,15 +23,17 @@ pub(crate) enum Occupancy {
     Unknown,
 }
 fn occupancy(feet: Vec3, check: &impl Fn(Vec3, Vec3) -> Occupancy) -> Occupancy {
-    let lo = feet - Vec3::new(RADIUS, -EPS, RADIUS);
-    let hi = feet + Vec3::new(RADIUS, HEIGHT - EPS, RADIUS);
+    // Use the full body box; only the separate support probe needs slack.
+    // The local client must not enter a floor/ceiling the server will refuse.
+    let lo = feet - Vec3::new(RADIUS, 0.0, RADIUS);
+    let hi = feet + Vec3::new(RADIUS, HEIGHT, RADIUS);
     check(lo, hi)
 }
 
 #[cfg(test)]
 fn grid(min: Vec3, max: Vec3, cell: &impl Fn([i32; 3]) -> Option<bool>) -> Occupancy {
     let lo = (min / HALF).floor().as_ivec3();
-    let hi = (max / HALF).floor().as_ivec3();
+    let hi = (max / HALF).ceil().as_ivec3() - glam::IVec3::ONE;
     let mut unknown = false;
     for x in lo.x..=hi.x {
         for y in lo.y..=hi.y {
@@ -124,8 +127,12 @@ impl Motion {
             self.velocity = 0.;
             return feet - start;
         }
-        self.velocity = (self.velocity - GRAVITY * dt).max(-6.0);
-        let rise = self.velocity * dt;
+        // Integrate over the frame; end-of-frame speed alone lowers the
+        // jump on slow frames. Clamp the falling speed without a discontinuity.
+        let gravity_time = ((self.velocity - TERMINAL_VELOCITY) / GRAVITY).clamp(0.0, dt);
+        let rise = self.velocity * gravity_time - 0.5 * GRAVITY * gravity_time * gravity_time
+            + TERMINAL_VELOCITY * (dt - gravity_time);
+        self.velocity = (self.velocity - GRAVITY * dt).max(TERMINAL_VELOCITY);
         // A maximum 40 ms frame and terminal speed stay below one half-cell.
         let at = feet + Vec3::Y * rise;
         if occupancy(at, &check) == Occupancy::Free {
@@ -217,6 +224,67 @@ mod tests {
         }
         assert!((0.55..0.80).contains(&max), "{max}");
         assert!(m.grounded && p.y.abs() < 0.003, "{p:?}");
+    }
+
+    #[test]
+    fn exact_collision_extents_at_ceiling_and_floor() {
+        let mut motion = Motion::default();
+        let mut feet = Vec3::ZERO;
+        let ceiling = HEIGHT + 0.33;
+        for i in 0..80 {
+            feet += motion.advance(feet, Vec3::ZERO, 0.02, i == 0, |lo, hi| {
+                if lo.y < 0.0 || hi.y > ceiling {
+                    Occupancy::Solid
+                } else {
+                    Occupancy::Free
+                }
+            });
+            assert!(
+                feet.y >= 0.0 && feet.y + HEIGHT <= ceiling,
+                "{feet:?} at {i}"
+            );
+        }
+        assert!(motion.grounded && feet.y < EPS * 2.0);
+    }
+
+    #[test]
+    fn jump_height_does_not_depend_on_render_cadence() {
+        let run = |dt: f32| {
+            let mut motion = Motion::default();
+            let mut feet = Vec3::ZERO;
+            let mut apex = 0.0_f32;
+            for frame in 0..(2.0 / dt) as usize {
+                feet += grid_advance(&mut motion, feet, Vec3::ZERO, dt, frame == 0, floor);
+                apex = apex.max(feet.y);
+            }
+            assert!(motion.grounded && feet.y.abs() < 0.003);
+            apex
+        };
+        let slow = run(0.040);
+        assert!(slow > BLOCK && (run(1.0 / 120.0) - slow).abs() < 0.005);
+    }
+
+    #[test]
+    fn jump_and_move_steps_onto_a_full_block_at_slow_frame_rate() {
+        let cell = |[x, y, _]: [i32; 3]| Some(y < if x < 0 { 0 } else { 2 });
+        for dt in [1.0 / 90.0, 0.040] {
+            let mut motion = Motion::default();
+            let mut feet = Vec3::new(-0.58, 0.0, 0.0);
+            for frame in 0..(1.5 / dt) as usize {
+                feet += grid_advance(
+                    &mut motion,
+                    feet,
+                    Vec3::X * (0.65 * dt),
+                    dt,
+                    frame == 0,
+                    cell,
+                );
+            }
+            assert!(
+                feet.x > 0.1 && (feet.y - BLOCK).abs() < 0.003 && motion.grounded,
+                "{feet:?} at {dt}"
+            );
+        }
     }
 
     #[test]

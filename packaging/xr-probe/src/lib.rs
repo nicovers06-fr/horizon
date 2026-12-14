@@ -1812,7 +1812,7 @@ fn android_main(app: android_activity::AndroidApp) {
                 // run() has already dropped the renderer and joined the local
                 // server. NativeActivity completes teardown before recycling
                 // the one-shot process-wide engine registrations.
-                if let Err(error) = android_first_run::close_flat_solo(&app) {
+                if let Err(error) = android_first_run::close_solo(&app) {
                     log::warn!("Could not close the finished flat Solo process: {error:#}");
                     android_flat::finish(&app);
                 }
@@ -1874,6 +1874,8 @@ fn android_main(app: android_activity::AndroidApp) {
     if destroyed {
         return;
     }
+    #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+    let headset_solo = preview.as_ref().is_some_and(LaunchPreview::is_live);
     let result = run_traced(
         &platform,
         || {
@@ -1905,6 +1907,19 @@ fn android_main(app: android_activity::AndroidApp) {
             };
             android_preview::xr_launch_fault(&app, code);
         }
+    }
+    #[cfg(all(feature = "horizon-live-solo", horizon_first_run_payload))]
+    if headset_solo {
+        // The renderer and Solo session have torn down. Finish through the
+        // same NativeActivity path as on mobile, including on Android Destroy.
+        trace("Solo: VR renderer and server closed");
+        if let Err(error) = android_first_run::close_solo(&app) {
+            log::warn!("Could not close the finished VR Solo process: {error:#}");
+            if !destroyed {
+                android_flat::finish(&app);
+            }
+        }
+        return;
     }
     // Returning from android_main alone can leave a blank native activity.
     #[cfg(feature = "horizon-mesh-probe")]

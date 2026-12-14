@@ -41,8 +41,8 @@ public class SetupActivity extends NativeActivity {
     private Button cancel;
     private ProgressBar progress;
     private boolean running;
-    // Set by the native thread after the flat renderer and server have shut down.
-    private volatile boolean flatSoloFinished;
+    // Set by the native thread after the phone or VR renderer and server have shut down.
+    private volatile boolean soloFinished;
     private final boolean french = "fr".equals(Locale.getDefault().getLanguage());
 
     @Override
@@ -218,9 +218,8 @@ public class SetupActivity extends NativeActivity {
     }
 
     /** Solo's native process-wide registries cannot be initialized a second time. */
-    public void horizonCloseFlatSolo() {
-        if (this instanceof Immersive) return;
-        flatSoloFinished = true;
+    public void horizonCloseSolo() {
+        soloFinished = true;
         runOnUiThread(() -> {
             if (!isFinishing() && !isDestroyed()) finish();
         });
@@ -232,7 +231,7 @@ public class SetupActivity extends NativeActivity {
         super.onDestroy();
         // NativeActivity has returned from native teardown. Post to let the
         // current Android lifecycle transaction finish before recycling.
-        if (flatSoloFinished) {
+        if (soloFinished) {
             new android.os.Handler(getMainLooper()).post(() ->
                     android.os.Process.killProcess(android.os.Process.myPid()));
         }

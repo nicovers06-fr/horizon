@@ -15,6 +15,16 @@ impl Window {
         Self(local.map(|i| (i + STRIDE / 2).div_euclid(STRIDE) * STRIDE))
     }
 
+    pub(super) fn track(self, local: [i32; 3]) -> Self {
+        let mut next = Self::for_position(local);
+        // Keep enough vertical margin to avoid rebuilding the whole mesh
+        // at takeoff and landing near the stride boundary.
+        if self.0[1].abs_diff(local[1]) < STRIDE as u32 {
+            next.0[1] = self.0[1];
+        }
+        next
+    }
+
     pub(super) fn ranges(self) -> [RangeInclusive<i32>; 3] {
         std::array::from_fn(|i| self.0[i] - HALF_SPAN[i]..=self.0[i] + HALF_SPAN[i])
     }
@@ -63,6 +73,20 @@ mod tests {
                 absolute_block(base, position),
                 std::array::from_fn(|i| base[i] + position[i])
             );
+        }
+    }
+
+    #[test]
+    fn jump_does_not_rebuild_the_vertical_window_at_a_stride_boundary() {
+        for center in [-16, -4, 0, 4, 16] {
+            let window = Window([0, center, 0]);
+            for offset in [1, 2, 3, 2, 1, -1, -2, -3, -2, -1] {
+                assert!(window.track([0, center + offset, 0]) == window);
+                assert!(window.index([0, center + offset + 2, 0]).is_some());
+            }
+            assert!(window.track([0, center + 4, 0]) == Window([0, center + 4, 0]));
+            assert!(window.track([0, center - 4, 0]) == Window([0, center - 4, 0]));
+            assert!(window.track([2, center + 2, -3]) == Window([4, center, -4]));
         }
     }
 

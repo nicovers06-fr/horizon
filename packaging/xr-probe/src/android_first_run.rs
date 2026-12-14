@@ -143,8 +143,8 @@ pub(crate) fn offer_immersive(app: &AndroidApp) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn close_flat_solo(app: &AndroidApp) -> Result<()> {
-    call(app, Ui::CloseFlatSolo).map(|_| ())
+pub(crate) fn close_solo(app: &AndroidApp) -> Result<()> {
+    call(app, Ui::CloseSolo).map(|_| ())
 }
 
 enum Ui {
@@ -153,7 +153,7 @@ enum Ui {
     State(i32, i32),
     Hide,
     OfferImmersive,
-    CloseFlatSolo,
+    CloseSolo,
 }
 
 fn call(app: &AndroidApp, action: Ui) -> Result<i32> {
@@ -200,10 +200,10 @@ fn call(app: &AndroidApp, action: Ui) -> Result<i32> {
                     .z()?;
                 return Ok(i32::from(shown));
             }
-            Ui::CloseFlatSolo => {
+            Ui::CloseSolo => {
                 env.call_method(
                     &activity,
-                    jni_str!("horizonCloseFlatSolo"),
+                    jni_str!("horizonCloseSolo"),
                     jni_sig!("()V"),
                     &[],
                 )?;

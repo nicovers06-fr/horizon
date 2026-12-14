@@ -136,7 +136,9 @@ impl LiveScene {
             return Ok(had_world);
         };
         let mut dirty = false;
-        if self.base.is_none() || self.correction != self.play.correction() {
+        let corrected = self.base.is_some() && self.correction != self.play.correction();
+        let realigned = self.base.is_none() || corrected;
+        if realigned {
             self.correction = self.play.correction();
             self.last_move = None;
             // The held target is compared with the corrected world's ray
@@ -151,7 +153,11 @@ impl LiveScene {
         let base = self.base.expect("valid solo window");
         let pose = self.play.pose().context("missing live solo pose")?;
         let center = std::array::from_fn(|i| pose.feet[i].floor() as i32 - base[i]);
-        let window = Window::for_position(center);
+        let window = if realigned {
+            Window::for_position(center)
+        } else {
+            self.window.track(center)
+        };
         dirty |= self.window != window;
         let now = Instant::now();
         if !dirty
@@ -181,6 +187,9 @@ impl LiveScene {
                     }
                 }
             }
+        }
+        if corrected {
+            self.notice("Solo: server corrected player position");
         }
         Ok(dirty)
     }
@@ -517,6 +526,41 @@ fn survival_ray_places_owned_block_then_mines_it() -> Result<()> {
             }),
         "no tinted grass top in the actual Solo terrain mesh"
     );
+    // Check an actual Survival client's jump and landing against the server,
+    // alongside the existing tint and authoritative block edit assertions.
+    let correction = scene.play.correction();
+    let mut motion = crate::solo_motion::Motion::default();
+    let start = Vec3::from_array(std::array::from_fn(|i| {
+        ((pose.feet[i] - f64::from(base[i])) * f64::from(BLOCK)) as f32
+    }));
+    let mut feet = start;
+    let mut apex = start.y;
+    for frame in 0..56 {
+        if frame % 2 == 0 {
+            scene.poll()?;
+            anyhow::ensure!(
+                scene.play.correction() == correction,
+                "Solo server corrected jump/landing at frame {frame}"
+            );
+        }
+        feet += motion.advance(feet, Vec3::ZERO, 0.025, frame == 0, |lo, hi| {
+            scene.occupancy(lo, hi)
+        });
+        apex = apex.max(feet.y);
+        if frame % 2 == 1 {
+            scene.move_player(feet, Vec3::Z, motion.grounded, motion.horizontal_collision)?;
+            thread::park_timeout(Duration::from_millis(55));
+        }
+    }
+    scene.poll()?;
+    anyhow::ensure!(
+        scene.play.correction() == correction
+            && apex > start.y + BLOCK
+            && motion.grounded
+            && (feet.y - start.y).abs() < 0.003,
+        "Solo jump was rewound or failed to land: {feet:?} from {start:?}, apex {apex}"
+    );
+
     let (hit, point) = scene
         .cast(eye, Vec3::NEG_Y)
         .context("no hit on fixture floor")?;
