@@ -185,6 +185,10 @@ impl Arena {
         head: Vec3,
     ) -> anyhow::Result<bool> {
         let Some((hit, point)) = self.trace_hit(origin, ray) else {
+            #[cfg(feature = "horizon-live-solo")]
+            if place && let Some(live) = &mut self.live {
+                live.notice("Solo: place pressed with no reachable ray hit");
+            }
             return Ok(false);
         };
         #[cfg(feature = "horizon-live-solo")]
@@ -215,6 +219,9 @@ impl Arena {
     ) -> anyhow::Result<()> {
         let target = aim.and_then(|(origin, direction)| self.hit(origin, direction));
         if let Some(live) = &mut self.live {
+            if aim.is_some() && target.is_none() {
+                live.notice("Solo: break held with no reachable ray hit");
+            }
             live.mine(target, grounded)?;
         }
         Ok(())
@@ -883,6 +890,7 @@ pub(crate) struct Player {
     last_time: Option<i64>,
     snap: bool,
     editing: [bool; 2],
+    jump_requested: bool,
     initialized: bool,
     #[cfg(all(target_os = "android", horizon_relief, feature = "horizon-mesh-probe"))]
     step_distance: f32,
@@ -962,7 +970,8 @@ impl Player {
         let input = axes[0];
         let strength = ((input.length().clamp(0., 1.) - 0.20) / 0.80).max(0.);
         let input = input.try_normalize().unwrap_or(Vec2::ZERO) * strength;
-        self.walk(arena, eye, forward, input, dt, false);
+        let jump = std::mem::take(&mut self.jump_requested);
+        self.walk(arena, eye, forward, input, dt, jump);
     }
 
     #[cfg(all(feature = "horizon-mesh-probe", any(target_os = "android", test)))]
@@ -1048,7 +1057,13 @@ impl Player {
         [buttons[0] && !prior[0], buttons[1] && !prior[1]]
     }
 
+    #[cfg(feature = "horizon-mesh-probe")]
+    pub(crate) fn request_jump(&mut self) {
+        self.jump_requested = true;
+    }
+
     pub(crate) fn pause(&mut self) {
+        self.jump_requested = false;
         self.last_time = None;
         self.snap = true;
         self.editing = [true; 2]; // A held trigger must be released after resuming.

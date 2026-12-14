@@ -744,12 +744,13 @@ fn run_traced(
                 player.pause();
             }
             #[cfg(feature = "horizon-mesh-probe")]
-            if cycle_edge.update(if focused && !paused && !pause_changed {
+            let primary_pressed = cycle_edge.update(if focused && !paused && !pause_changed {
                 hands[1].palette_button
             } else {
                 None
-            }) && !inventory.open
-            {
+            });
+            #[cfg(feature = "horizon-mesh-probe")]
+            if primary_pressed && !inventory.open && !arena.is_live() {
                 inventory.cycle();
             }
             #[cfg(feature = "horizon-live-solo")]
@@ -818,6 +819,9 @@ fn run_traced(
                 if paused && !recenter {
                     player.pause();
                 } else {
+                    if primary_pressed && arena.is_live() {
+                        player.request_jump();
+                    }
                     player.tick(&arena, midpoint, forward, axes, time.as_nanos(), recenter);
                 }
                 #[cfg(not(feature = "horizon-mesh-probe"))]
@@ -990,6 +994,10 @@ fn run_traced(
                     && arena.edit(h, place, world_head)
                 {
                     pass.set_world(&arena)?;
+                }
+                #[cfg(feature = "horizon-live-solo")]
+                if let Some(live) = &mut arena.live {
+                    live.drain_notices(&mut trace);
                 }
                 let highlight = hit(&arena).and_then(|h| arena.highlight(h.cell));
                 #[cfg(feature = "horizon-mesh-probe")]

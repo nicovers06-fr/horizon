@@ -37,14 +37,25 @@ pub(crate) struct LiveScene {
     launched: Instant,
     correction: u64,
     mining: Option<Mining>,
+    notices: Vec<&'static str>,
+    noticed: Vec<&'static str>,
+    pending_edit: Option<PendingEdit>,
 }
 
 struct Mining {
     block: [i32; 3],
     state: BlockStateId,
     face: [i32; 3],
-    start: Instant,
+    sequence: i32,
+    last: Instant,
+    work_ms: f64,
     finished: bool,
+}
+
+struct PendingEdit {
+    cell: [i32; 3],
+    state: i32,
+    mining: bool,
 }
 
 fn engine_error(e: Box<dyn std::error::Error>) -> anyhow::Error {
@@ -78,11 +89,37 @@ impl LiveScene {
             launched: Instant::now(),
             correction: 0,
             mining: None,
+            notices: Vec::new(),
+            noticed: Vec::new(),
+            pending_edit: None,
         })
+    }
+
+    pub(crate) fn notice(&mut self, label: &'static str) {
+        if !self.noticed.contains(&label) {
+            self.noticed.push(label);
+            self.notices.push(label);
+        }
+    }
+
+    pub(crate) fn drain_notices(&mut self, trace: &mut impl FnMut(&'static str)) {
+        self.notices.drain(..).for_each(trace);
     }
 
     pub(crate) fn poll(&mut self) -> Result<bool> {
         self.play.poll().map_err(engine_error)?;
+        if let Some(edit) = &self.pending_edit
+            && let Some(state) = self.play.view().and_then(|v| v.block(edit.cell))
+            && state != edit.state
+        {
+            let label = if edit.mining {
+                "Solo: mining block update received"
+            } else {
+                "Solo: placement block update received"
+            };
+            self.pending_edit = None;
+            self.notice(label);
+        }
         let Some(view) = self.play.view().filter(|_| self.play.playable()) else {
             if self.correction == 0 && self.launched.elapsed() >= Duration::from_secs(90) {
                 anyhow::bail!("timed out waiting for the real solo world");
@@ -95,6 +132,7 @@ impl LiveScene {
             self.spawn = None;
             self.last_move = None;
             self.mining = None;
+            self.pending_edit = None;
             return Ok(had_world);
         };
         let mut dirty = false;
@@ -244,7 +282,20 @@ impl LiveScene {
         let Some(base) = self.base else {
             return Ok(crate::canonical_mesh::Mesh::default());
         };
-        crate::canonical_mesh::mesh(&self.render, base, self.window.ranges(), |p| self.state(p))
+        crate::canonical_mesh::mesh(
+            &self.render,
+            base,
+            self.window.ranges(),
+            |p| self.state(p),
+            |id, index, at| {
+                let biome = self
+                    .play
+                    .view()
+                    .and_then(|v| v.biome(at))
+                    .and_then(|id| self.play.biome_name(id));
+                self.geometry.tint(id, index, biome, at)
+            },
+        )
     }
 
     pub(crate) fn take_spawn(&mut self) -> Option<Vec3> {
@@ -298,14 +349,26 @@ impl LiveScene {
         if let Some(old) = &mut self.mining
             && next.is_some_and(|(block, state, _)| block == old.block && state == old.state)
         {
+            let elapsed = now.duration_since(std::mem::replace(&mut old.last, now));
             if !old.finished
+                && self
+                    .play
+                    .acknowledged_sequence()
+                    .is_some_and(|ack| ack >= old.sequence)
                 && let Some(ticks) = self.geometry.hand_mining_ticks(old.state)
-                && now.duration_since(old.start) >= mining_hold(ticks, grounded)
             {
-                self.play
-                    .finish_destroy_main_hand(old.block, old.face)
-                    .map_err(engine_error)?;
-                old.finished = true;
+                // Start measuring after the server has processed START. Count
+                // grounded and airborne time separately instead of changing the
+                // whole hold deadline on a single airborne frame.
+                old.work_ms += elapsed.min(Duration::from_millis(100)).as_secs_f64()
+                    * if grounded { 1000. } else { 200. };
+                if old.work_ms >= f64::from(ticks.max(1)) * 50. {
+                    self.play
+                        .finish_destroy_main_hand(old.block, old.face)
+                        .map_err(engine_error)?;
+                    old.finished = true;
+                    self.notice("Solo: mining finish sent");
+                }
             }
             return Ok(());
         }
@@ -317,16 +380,25 @@ impl LiveScene {
                 .map_err(engine_error)?;
         }
         if let Some((block, state, face)) = next {
-            self.play
+            let sequence = self
+                .play
                 .start_destroy_main_hand(block, face)
                 .map_err(engine_error)?;
             self.mining = Some(Mining {
                 block,
                 state,
                 face,
-                start: now,
+                sequence,
+                last: now,
+                work_ms: 0.,
                 finished: false,
             });
+            self.pending_edit = Some(PendingEdit {
+                cell: block,
+                state: state.0 as i32,
+                mining: true,
+            });
+            self.notice("Solo: mining start sent");
         }
         Ok(())
     }
@@ -346,21 +418,137 @@ impl LiveScene {
         let block = absolute_block(base, hit.cell);
         let face = face.direction().map(|n| n as i32);
         if place {
-            self.play.use_main_hand(SoloHit {
-                block,
-                face,
-                point: hit_point(base, point),
-            })
+            if !self
+                .play
+                .equip_block_if_empty(|name| self.registry.default_state(name).is_some())
+            {
+                self.notice("Solo: placement has no block in the hotbar");
+                return Ok(());
+            }
+            self.play
+                .use_main_hand(SoloHit {
+                    block,
+                    face,
+                    point: hit_point(base, point),
+                })
+                .map_err(engine_error)?;
+            let cell = std::array::from_fn(|i| block[i] + face[i]);
+            self.pending_edit = self
+                .play
+                .view()
+                .and_then(|view| view.block(cell))
+                .map(|state| PendingEdit {
+                    cell,
+                    state,
+                    mining: false,
+                });
+            self.notice("Solo: placement sent");
         } else {
-            self.play.start_destroy_main_hand(block, face)
+            self.play
+                .start_destroy_main_hand(block, face)
+                .map_err(engine_error)?;
         }
-        .map_err(engine_error)?;
         Ok(())
     }
 }
 
-fn mining_hold(ticks: u32, grounded: bool) -> Duration {
-    Duration::from_millis(u64::from(ticks.max(1)) * if grounded { 50 } else { 250 })
+#[cfg(test)]
+#[test]
+#[ignore = "requires prepared resources and the generated Survival fixture"]
+fn survival_ray_places_owned_block_then_mines_it() -> Result<()> {
+    use std::{path::PathBuf, thread};
+    let resources = PathBuf::from(std::env::var("XR_E2E_RESOURCES")?);
+    let private = PathBuf::from(std::env::var("XR_E2E_PRIVATE")?);
+    let paths = SoloPaths::existing(&resources, &private, "fixture")?;
+    let mut scene = LiveScene::new(paths, |stage| eprintln!("{stage}"))?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let support = [0, -61, -2];
+    let placed = [0, -60, -2];
+    let dirt = scene
+        .registry
+        .default_state("minecraft:dirt")
+        .context("fixture dirt state")?
+        .0 as i32;
+    while !scene.play.playable() || scene.play.view().and_then(|v| v.block(support)).is_none() {
+        scene.poll()?;
+        anyhow::ensure!(Instant::now() < deadline, "fixture spawn not ready");
+        thread::park_timeout(Duration::from_millis(10));
+    }
+    let base = scene.base.context("fixture mesh base")?;
+    let local = |p: [f32; 3]| {
+        ORIGIN + Vec3::from_array(std::array::from_fn(|i| (p[i] - base[i] as f32) * BLOCK))
+    };
+    let eye = local([0.5, -58.38, -1.5]);
+    // The test ray points down beside the player, as an offset tracked controller can.
+    let pose = scene.play.pose().context("fixture pose")?;
+    anyhow::ensure!(
+        pose.feet[2] < -2.3,
+        "fixture player must be beside placement"
+    );
+    scene
+        .play
+        .tick_pose(pose, true, false)
+        .map_err(engine_error)?;
+    use horizon_assets::terrain_vertex::{OPAQUE_LAYER, TerrainVertex};
+    let grass = scene
+        .render
+        .sprite_layers
+        .get("minecraft:block/grass_block_top")
+        .or_else(|| scene.render.sprite_layers.get("block/grass_block_top"))
+        .context("grass texture must be in the actual Relief atlas")?;
+    let mesh = scene.mesh()?;
+    anyhow::ensure!(
+        mesh.solid
+            .chunks_exact(std::mem::size_of::<TerrainVertex>())
+            .any(|bytes| {
+                let v = bytemuck::pod_read_unaligned::<TerrainVertex>(bytes);
+                let [red, green, blue, _] = v.color.to_le_bytes();
+                u32::from(v.layer & !OPAQUE_LAYER) == *grass && green > red && green > blue
+            }),
+        "no tinted grass top in the actual Solo terrain mesh"
+    );
+    let (hit, point) = scene
+        .cast(eye, Vec3::NEG_Y)
+        .context("no hit on fixture floor")?;
+    anyhow::ensure!(
+        absolute_block(base, hit.cell) == support,
+        "incorrect fixture ray destination"
+    );
+    scene.action(&hit, point, true)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let local_placed = std::array::from_fn(|i| placed[i] - base[i]);
+    while scene.state(local_placed).map(|id| id.0 as i32) != Some(dirt) {
+        scene.poll()?;
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "no authoritative dirt placement: {:?}",
+            scene.noticed
+        );
+        thread::park_timeout(Duration::from_millis(20));
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while scene.play.view().and_then(|v| v.block(placed)) == Some(dirt) {
+        scene.poll()?;
+        if scene.play.view().and_then(|v| v.block(placed)) != Some(dirt) {
+            break;
+        }
+        let (hit, _) = scene
+            .cast(eye, Vec3::NEG_Y)
+            .context("no hit on placed dirt")?;
+        anyhow::ensure!(
+            absolute_block(base, hit.cell) == placed,
+            "incorrect dirt ray destination"
+        );
+        scene.mine(Some(hit), true)?;
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "no authoritative break: {:?}",
+            scene.noticed
+        );
+        thread::park_timeout(Duration::from_millis(25));
+    }
+    scene.play.stop().map_err(engine_error)?;
+    Ok(())
 }
 
 fn world_vec(v: Vec3) -> WorldVec {
@@ -439,13 +627,6 @@ fn trace_cells(
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
-    #[test]
-    fn nominal_hand_mining_time_does_not_finish_on_the_initial_press() {
-        assert_eq!(mining_hold(15, true), Duration::from_millis(750));
-        assert_eq!(mining_hold(15, false), Duration::from_millis(3750));
-        assert!(!mining_hold(0, true).is_zero());
-    }
-
     #[test]
     fn exact_slab_bounds_leave_air_above_the_half_voxel() {
         let slab = Aabb::new(WorldVec::new(0., 0., 0.), WorldVec::new(1., 0.5, 1.));

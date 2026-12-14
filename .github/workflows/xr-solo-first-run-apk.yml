@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/xr-solo-first-run-apk.yml"
       - "tools/android-jdk-smoke/stage-jvm.sh"
+      - "tools/android-jdk-smoke/make-world-fixture.py"
+      - "crates/horizon-client/src/game/runtime/solo_replica.rs"
       - "packaging/xr-probe/android/**"
       - "packaging/xr-probe/src/**"
       - "packaging/xr-probe/build.rs"
@@ -90,6 +92,16 @@ jobs:
           cargo +1.97.0 run --locked -p horizon-prepare --bin horizon-prepare -- \
             --prepare --root "$PWD" --minecraft-dir "$data/minecraft" --server-jar "$data/server.jar" \
             --output "$data/prepared"
+          # Use the same shipped scene against the real embedded server before
+          # spending time assembling an APK. Do not retain the fixture or assets.
+          python3 tools/android-jdk-smoke/make-world-fixture.py "$data" --survival
+          mkdir -p "$data/home/"{data,config,cache}
+          XR_E2E_RESOURCES="$data/prepared" XR_E2E_PRIVATE="$data/smoke-survival" \
+            HORIZON_HOME="$data/home/game" HORIZON_LAUNCHER_HOME="$data/home/launcher" \
+            HORIZON_NO_AUDIO=1 HORIZON_LAUNCHER_NO_SELF_UPDATE=1 \
+            XDG_DATA_HOME="$data/home/data" XDG_CONFIG_HOME="$data/home/config" XDG_CACHE_HOME="$data/home/cache" \
+            cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib \
+              live_solo::survival_ray_places_owned_block_then_mines_it -- --ignored --exact --nocapture
           bundles=(.local/exporters/*)
           [[ ${#bundles[@]} == 1 && -d "${bundles[0]}/client" && -d "${bundles[0]}/server" ]]
           # The compiler scratch bundle has client.log/server.log too.

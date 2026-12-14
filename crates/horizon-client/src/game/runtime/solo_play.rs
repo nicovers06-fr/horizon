@@ -11,7 +11,7 @@ use horizon_protocol::{
         Empty,
         play::{self, Clientbound as C, Serverbound as S, block_input, relative},
     },
-    registry::Dynamic,
+    registry::{Builtin, Dynamic},
 };
 use std::sync::Arc;
 
@@ -78,6 +78,9 @@ pub struct SoloPlay {
     replica: Option<SoloReplica>,
     pose: Option<SoloPose>,
     state_count: usize,
+    builtin: Builtin,
+    hotbar: [Option<i32>; 9],
+    selected: usize,
     sequence: i32,
     ack: Option<i32>,
     correction: u64,
@@ -93,6 +96,9 @@ impl SoloEngine {
             replica: None,
             pose: None,
             state_count: self.block_registry().len(),
+            builtin: self.builtin_registries()?,
+            hotbar: [None; 9],
+            selected: 0,
             sequence: 0,
             ack: None,
             correction: 0,
@@ -221,6 +227,33 @@ impl SoloPlay {
                     pose.pitch = pitch.clamp(-90.0, 90.0);
                 }
             }
+            C::SetHeldSlot(packet) => {
+                if (0..9).contains(&packet.slot) {
+                    self.selected = packet.slot as usize;
+                }
+            }
+            C::SetPlayerInventory(packet) => {
+                if let Some(slot) = usize::try_from(packet.slot)
+                    .ok()
+                    .and_then(|i| self.hotbar.get_mut(i))
+                {
+                    *slot = packet.item.map(|item| item.item);
+                }
+            }
+            C::ContainerSetContent(packet) if packet.container == 0 => {
+                for (i, slot) in self.hotbar.iter_mut().enumerate() {
+                    *slot = packet
+                        .items
+                        .get(36 + i)
+                        .and_then(|item| item.as_ref())
+                        .map(|item| item.item);
+                }
+            }
+            C::ContainerSetSlot(packet)
+                if packet.container == 0 && (36..45).contains(&packet.slot) =>
+            {
+                self.hotbar[packet.slot as usize - 36] = packet.item.map(|item| item.item);
+            }
             C::Ping(packet) => self.send(S::Pong(packet)),
             C::ChunkBatchFinished(_) => {
                 self.send(S::ChunkBatchReceived(play::ChunkBatchReceived {
@@ -261,6 +294,12 @@ impl SoloPlay {
     pub fn view(&self) -> Option<&SoloReplica> {
         self.replica.as_ref()
     }
+    pub fn biome_name(&self, wire_id: i32) -> Option<&str> {
+        self.registries
+            .as_ref()?
+            .name("minecraft:worldgen/biome", wire_id)
+    }
+
     pub fn pose(&self) -> Option<SoloPose> {
         self.pose
     }
@@ -301,6 +340,31 @@ impl SoloPlay {
         self.pose = Some(pose);
         self.send(S::ClientTickEnd(Empty));
         Ok(())
+    }
+
+    /// On explicit use with an empty hand, equip an actual owned block.
+    /// Keep a nonempty selection (tools and other use-on-block items included).
+    pub fn equip_block_if_empty(&mut self, is_block: impl Fn(&str) -> bool) -> bool {
+        if self.hotbar[self.selected].is_some() {
+            return true;
+        }
+        let Some(slot) = self.hotbar.iter().position(|&item| {
+            item.and_then(|id| {
+                self.builtin
+                    .get("minecraft:item")
+                    .and_then(|items| items.name(id))
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| self.registries.as_ref()?.name("minecraft:item", id))
+            })
+            .is_some_and(&is_block)
+        }) else {
+            return false;
+        };
+        self.send(S::SetCarriedItem(play::SetCarriedItem {
+            slot: slot as i16,
+        }));
+        self.selected = slot;
+        true
     }
 
     /// Request use, without changing any client-side voxel. A section or

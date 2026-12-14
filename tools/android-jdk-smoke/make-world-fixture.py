@@ -1,4 +1,4 @@
-"""Hand-build an original private flat creative fixture for real block input."""
+"""Hand-build original private flat fixtures for real block input."""
 import gzip, json, pathlib, struct, sys, uuid, hashlib, zipfile, zlib
 w=pathlib.Path(sys.argv[1]); r=w/"prepared"
 data_version=json.loads((r/"horizon-resources.json").read_bytes())["data_version"]
@@ -30,14 +30,23 @@ def write_png():
 dims=json.loads((r/"data/minecraft/worldgen/world_preset/flat.json").read_bytes())["dimensions"];flat=dims["minecraft:overworld"]["generator"]["settings"]
 flat["layers"]=[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}]
 flat["structure_overrides"]=[];flat["features"]=False;flat["lakes"]=False
-player="XRTester";u=uuid.UUID(bytes=hashlib.md5(f"OfflinePlayer:{player}".encode()).digest(),version=3)
-iarray=lambda xs:(11,p("i",len(xs))+b"".join(p("i",x) for x in xs));utag=iarray(struct.unpack(">iiii",u.bytes))
+iarray=lambda xs:(11,p("i",len(xs))+b"".join(p("i",x) for x in xs))
 name="official-solo-fixture"
-for kind in ("vanilla","modded"):
+for kind in ("survival",) if "--survival" in sys.argv else ("vanilla", "modded"):
+    survival = kind == "survival"
+    player = "HorizonXR" if survival else "XRTester"
+    u = uuid.UUID(bytes=hashlib.md5(f"OfflinePlayer:{player}".encode()).digest(), version=3)
+    utag = iarray(struct.unpack(">iiii", u.bytes))
+    mode = 0 if survival else 1
+    if survival:
+        flat["biome"] = "minecraft:plains"
+        flat["layers"] = [{"block":"minecraft:bedrock","height":1},
+                          {"block":"minecraft:stone","height":2},
+                          {"block":"minecraft:grass_block","height":1}]
     private=w/("smoke-"+kind);private.mkdir()
-    world=private/"saves"/"fixture";item="minecraft:stone" if kind=="vanilla" else "xr_fixture:amber_tile"
-    document(world/"level.dat",{"Data":{"DataVersion":data_version,"Version":{"Name":"26.3","Id":data_version,"Snapshot":False,"Series":"main"},"version":19133,"LevelName":name,"GameType":1,"initialized":True,"allowCommands":True,"singleplayer_uuid":utag,"spawn":{"pos":iarray([0,-60,-2]),"dimension":"minecraft:overworld","yaw":0.0,"pitch":0.0},"DataPacks":{"Enabled":["vanilla"],"Disabled":[]}}})
-    document(world/"players"/"data"/f"{u}.dat",{"DataVersion":data_version,"UUID":utag,"Pos":[0.5,-60.0,-1.5],"Dimension":"minecraft:overworld","Rotation":[0.0,0.0],"SelectedItemSlot":0,"playerGameType":1,"Inventory":[{"Slot":(1,p("b",0)),"id":item,"count":64}]})
+    world=private/"saves"/"fixture";item = "minecraft:dirt" if survival else ("minecraft:stone" if kind=="vanilla" else "xr_fixture:amber_tile")
+    document(world/"level.dat",{"Data":{"DataVersion":data_version,"Version":{"Name":"26.3","Id":data_version,"Snapshot":False,"Series":"main"},"version":19133,"LevelName":name,"GameType":mode,"initialized":True,"allowCommands":True,"singleplayer_uuid":utag,"spawn":{"pos":iarray([0,-60,-2]),"dimension":"minecraft:overworld","yaw":0.0,"pitch":0.0},"DataPacks":{"Enabled":["vanilla"],"Disabled":[]}}})
+    document(world/"players"/"data"/f"{u}.dat",{"DataVersion":data_version,"UUID":utag,"Pos":[0.5,-60.0,(-2.5 if survival else -1.5)],"Dimension":"minecraft:overworld","Rotation":[0.0,0.0],"SelectedItemSlot":0,"playerGameType":mode,"Inventory":[{"Slot":(1,p("b",1 if survival else 0)),"id":item,"count":2 if survival else 64}]})
     document(world/"data/minecraft/world_gen_settings.dat",{"DataVersion":data_version,"data":{"seed":(4,p("q",42)),"generate_structures":False,"bonus_chest":False,"dimensions":dims}})
     if kind=="modded":
         (private/"horizon-mods").mkdir(); (private/"horizon-mods.txt").write_text("mod.xr_fixture:true\n")

@@ -34,6 +34,7 @@ pub(crate) fn mesh(
     base: [i32; 3],
     [xs, ys, zs]: [RangeInclusive<i32>; 3],
     state: impl Fn([i32; 3]) -> Option<BlockStateId>,
+    tint: impl Fn(BlockStateId, i32, [i32; 3]) -> Option<u32>,
 ) -> Result<Mesh> {
     let mut solid = Vec::new();
     let mut translucent = Vec::new();
@@ -100,15 +101,15 @@ pub(crate) fn mesh(
                                 Direction::East | Direction::West => 153,
                             }
                         };
-                        let mut rgb = [shade; 4];
-                        rgb[3] = 255;
-                        if let Some(color) = face.quad.color {
-                            for (i, dst) in rgb[..3].iter_mut().enumerate() {
-                                *dst = (u16::from(*dst)
-                                    * (((color as u32 >> (16 - 8 * i)) & 255) as u16)
-                                    / 255) as u8;
-                            }
-                        }
+                        let rgb = vertex_color(
+                            shade,
+                            tint(
+                                id,
+                                face.quad.tint_index,
+                                [base[0] + x, base[1] + y, base[2] + z],
+                            ),
+                            face.quad.color.map(|c| c as u32),
+                        );
                         for corner in [0, 1, 2, 0, 2, 3] {
                             let pos = std::array::from_fn(|i| {
                                 (p[i] as f32 + face.quad.positions[corner][i]) * BLOCK
@@ -139,4 +140,31 @@ pub(crate) fn mesh(
         solid: bytemuck::cast_slice(&solid).to_vec(),
         translucent: bytemuck::cast_slice(&translucent).to_vec(),
     })
+}
+
+fn vertex_color(shade: u8, biome: Option<u32>, model: Option<u32>) -> [u8; 4] {
+    let tint = biome.unwrap_or(0xFF_FFFF);
+    let factor = model.unwrap_or(0xFF_FFFF);
+    let channel = |shift| {
+        (u32::from(shade) * ((tint >> shift) & 255u32) * ((factor >> shift) & 255u32)
+            / (255u32 * 255)) as u8
+    };
+    [channel(16), channel(8), channel(0), 255]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn neutral_grass_uses_biome_color_but_untinted_blocks_keep_their_shade() {
+        assert_eq!(
+            vertex_color(255, Some(0x80C040), Some(0xFFFFFF)),
+            [128, 192, 64, 255]
+        );
+        assert_eq!(vertex_color(204, None, None), [204, 204, 204, 255]);
+        assert_eq!(
+            vertex_color(255, Some(0x80C040), Some(0xFF80FF)),
+            [128, 96, 64, 255]
+        );
+    }
 }

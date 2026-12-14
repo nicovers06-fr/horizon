@@ -67,10 +67,8 @@ Sur téléphone, **valider** signifie toucher l’élément. Sur les trois casqu
 ## Essai développeur avec le vrai moteur solo
 
 Cet essai distinct n'est pas la démo ci-dessus. Il utilise un petit monde
-local et sa sauvegarde privée. Sur téléphone, **↑** au-dessus de **−** fait sauter lorsque le personnage est au sol. **+ / −** sur téléphone et les gâchettes
-gauche / droite en VR envoient la pose / casse au serveur. Le rayon bleu de la manette droite montre la direction visée. En survie, garde **−** ou la **gâchette droite** enfoncée en visant le même bloc pour miner ; relâcher avant la fin annule. Pour poser, la case sélectionnée doit contenir un bloc. Les joysticks
-gardent la visée et les déplacements habituels ; le bloc utilisé vient de
-la case déjà sélectionnée dans la sauvegarde. Le sac, la barre rapide, le
+local et sa sauvegarde privée. Sur téléphone, **↑** au-dessus de **−** fait sauter lorsque le personnage est au sol. En VR, **A** sur la manette droite fait sauter dans ce mode Solo (Quest, PICO et Steam Frame avec un profil prenant en charge A, à valider sur matériel). **+ / −** sur téléphone et les gâchettes
+gauche / droite en VR envoient la pose / casse au serveur. Le rayon bleu de la manette droite montre la direction visée. En survie, garde **−** ou la **gâchette droite** enfoncée en visant le même bloc pour miner ; relâcher avant la fin annule. Pour poser, utilise un bloc de ta barre rapide. Si la main est vide, la commande de pose sélectionne le premier bloc réellement présent dans la barre ; elle n’en crée pas. Les joysticks gardent la visée et les déplacements habituels. Le sac, la barre rapide, le
 changement de terrain et les commandes de recentrage de la démo ne
 s'appliquent pas à cet essai. La pause suspend la saisie, pas la simulation
 du serveur. Le démarrage de la 0.30.9 a été confirmé sur téléphone et Quest ; les modifications de déplacement et de terrain nécessitent un nouvel essai.

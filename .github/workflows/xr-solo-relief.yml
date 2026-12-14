@@ -10,6 +10,9 @@ on:
       - "packaging/xr-solo/**"
       - "packaging/xr-probe/build.rs"
       - "packaging/xr-probe/src/live_solo.rs"
+      - "packaging/xr-probe/src/canonical_mesh.rs"
+      - "crates/horizon-client/src/game/runtime/solo_replica.rs"
+      - "crates/horizon-client/src/game/runtime/solo_play.rs"
       - "packaging/xr-probe/src/solo_android_slot.rs"
       - "packaging/xr-probe/src/first_run_payload.rs"
       - "packaging/xr-probe/src/first_run_worker.rs"
@@ -93,6 +96,7 @@ jobs:
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::startup_tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::coords::tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib live_solo::geometry_tests
+          cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib canonical_mesh::tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib solo_motion::tests
           cargo +1.97.0 test --locked --manifest-path packaging/xr-solo/Cargo.toml --lib solo_android_slot::tests
       - name: Confirm Android flock exclusivity and cache protection on Linux

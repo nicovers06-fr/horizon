@@ -2,18 +2,24 @@
 //! Server-owned block state for alternate solo front ends. No prediction.
 use horizon_protocol::{
     buf::Reader,
-    chunk::{Section, storage_get},
+    chunk::{BIOMES, Paletted, Section, storage_get},
     packets::play::{BlockUpdate, LevelChunkWithLight, SectionBlocksUpdate},
     registry::ceil_log2,
 };
 use std::collections::BTreeMap;
 
+struct Column {
+    states: Vec<i32>,
+    biomes: Vec<i32>,
+}
+
 pub struct SoloReplica {
     min_section: i32,
     sections: usize,
     biome_bits: u8,
+    biome_count: usize,
     state_count: usize,
-    columns: BTreeMap<[i32; 2], Vec<i32>>,
+    columns: BTreeMap<[i32; 2], Column>,
 }
 
 impl SoloReplica {
@@ -37,6 +43,7 @@ impl SoloReplica {
             min_section: min_y / 16,
             sections: (height / 16) as usize,
             biome_bits: ceil_log2(biomes),
+            biome_count: biomes,
             state_count,
             columns: BTreeMap::new(),
         })
@@ -45,7 +52,18 @@ impl SoloReplica {
     /// None means not loaded or out of bounds, not air.
     pub fn block(&self, pos: [i32; 3]) -> Option<i32> {
         let (key, index) = self.index(pos)?;
-        self.columns.get(&key)?.get(index).copied()
+        self.columns.get(&key)?.states.get(index).copied()
+    }
+
+    /// The quart cell as sent by the local server; no interpolated biome blend.
+    pub fn biome(&self, pos: [i32; 3]) -> Option<i32> {
+        let (key, index) = self.index(pos)?;
+        let [x, y, z] = pos.map(|v| v.rem_euclid(16) as usize / 4);
+        self.columns
+            .get(&key)?
+            .biomes
+            .get(index / 4096 * BIOMES + y * 16 + z * 4 + x)
+            .copied()
     }
 
     fn index(&self, [x, y, z]: [i32; 3]) -> Option<([i32; 2], usize)> {
@@ -72,25 +90,24 @@ impl SoloReplica {
         // Decode before publishing. Any invalid id, palette, or trailing byte
         // leaves the previous column intact rather than replacing it with air.
         let mut reader = Reader::new(&packet.chunk.buffer);
-        let mut column = Vec::with_capacity(self.sections * 4096);
+        let mut column = Column {
+            states: Vec::with_capacity(self.sections * 4096),
+            biomes: Vec::with_capacity(self.sections * BIOMES),
+        };
         for _ in 0..self.sections {
-            let p = Section::read(&mut reader, ceil_log2(self.state_count), self.biome_bits)
-                .map_err(|e| e.to_string())?
-                .states;
+            let section = Section::read(&mut reader, ceil_log2(self.state_count), self.biome_bits)
+                .map_err(|e| e.to_string())?;
             for index in 0..4096 {
-                let value = if p.bits == 0 {
-                    *p.palette.first().ok_or("missing solo singleton state")?
-                } else {
-                    let raw = storage_get(&p.data, p.bits, index);
-                    if p.palette.is_empty() {
-                        i32::try_from(raw).map_err(|_| "invalid solo global state")?
-                    } else {
-                        *p.palette
-                            .get(raw as usize)
-                            .ok_or("invalid solo palette index")?
-                    }
-                };
-                column.push(self.validate(value)?);
+                column
+                    .states
+                    .push(self.validate(palette_value(&section.states, index)?)?);
+            }
+            for index in 0..BIOMES {
+                let biome = palette_value(&section.biomes, index)?;
+                if biome < 0 || biome as usize >= self.biome_count {
+                    return Err(format!("invalid solo biome {biome}"));
+                }
+                column.biomes.push(biome);
             }
         }
         if reader.remaining() != 0 {
@@ -104,7 +121,7 @@ impl SoloReplica {
         if let Some((key, index)) = self.index(pos)
             && let Some(column) = self.columns.get_mut(&key)
         {
-            column[index] = value;
+            column.states[index] = value;
         }
     }
 
@@ -147,12 +164,31 @@ impl SoloReplica {
     }
 }
 
+fn palette_value(p: &Paletted, index: usize) -> Result<i32, String> {
+    if p.bits == 0 {
+        return p
+            .palette
+            .first()
+            .copied()
+            .ok_or_else(|| "missing solo singleton".into());
+    }
+    let raw = storage_get(&p.data, p.bits, index);
+    if p.palette.is_empty() {
+        i32::try_from(raw).map_err(|_| "invalid solo global value".into())
+    } else {
+        p.palette
+            .get(raw as usize)
+            .copied()
+            .ok_or_else(|| "invalid solo palette index".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use horizon_protocol::{
         buf::Writer,
-        chunk::{ChunkData, LightData, Paletted},
+        chunk::{ChunkData, LightData, Strategy},
     };
 
     fn column(a: i32, b: i32) -> LevelChunkWithLight {
@@ -162,12 +198,14 @@ mod tests {
             data: Vec::new(),
         };
         let mut w = Writer::new();
-        for id in [a, b] {
+        for (i, id) in [a, b].into_iter().enumerate() {
+            let mut biomes = [0; BIOMES];
+            biomes[1 + 16 * i] = 1;
             Section {
                 non_empty: 0,
                 fluids: 0,
                 states: one(id),
-                biomes: one(0),
+                biomes: Paletted::from_values(&biomes, Strategy::Biomes, 1),
             }
             .write(&mut w);
         }
@@ -192,11 +230,14 @@ mod tests {
 
     #[test]
     fn loaded_negative_coordinates_follow_authoritative_updates_and_unload() {
-        let mut v = SoloReplica::new(-16, 32, 1, 3).unwrap();
+        let mut v = SoloReplica::new(-16, 32, 2, 3).unwrap();
         let bottom = [-15, -13, 34];
         assert_eq!(v.block(bottom), None);
         v.load(&column(0, 1)).unwrap();
         assert_eq!(v.block(bottom), Some(0));
+        assert_eq!(v.biome([-11, -16, 32]), Some(1));
+        assert_eq!(v.biome([-11, 0, 32]), Some(0));
+        assert_eq!(v.biome([-11, 4, 32]), Some(1));
         assert_eq!(v.block([-15, 3, 34]), Some(1));
         assert_eq!(v.block([-17, -13, 34]), None);
         v.change(&BlockUpdate {

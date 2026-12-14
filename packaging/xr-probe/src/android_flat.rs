@@ -413,6 +413,10 @@ pub(crate) fn run(
         {
             dirty |= scene.edit_from_ray(eye, forward, place, eye)?;
         }
+        #[cfg(feature = "horizon-live-solo")]
+        if let Some(live) = &mut scene.live {
+            live.drain_notices(&mut trace);
+        }
         if scene.demo_save_fault() && (switched || !old_save_fault) {
             crate::android_preview::demo_save_fault(app);
         }

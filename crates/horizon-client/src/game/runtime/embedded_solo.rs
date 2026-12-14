@@ -40,6 +40,28 @@ pub struct SoloGeometry {
 }
 
 impl SoloGeometry {
+    /// Resolve the same per-face tint sources as the desktop mesher.
+    pub fn tint(
+        &self,
+        state: horizon_world::registry::BlockStateId,
+        index: i32,
+        biome: Option<&str>,
+        [x, _, z]: [i32; 3],
+    ) -> Option<u32> {
+        use horizon_client::mesher::TintSource;
+        let biomes = &self.pack.context.biomes;
+        let id = biomes.id(biome.unwrap_or("minecraft:plains"));
+        let info = biomes.get(id);
+        match self.pack.context.tables.tint_source(state, index)? {
+            TintSource::Grass => Some(biomes.grass(id, f64::from(x), f64::from(z))),
+            TintSource::Foliage => Some(info.foliage),
+            TintSource::DryFoliage => Some(info.dry_foliage),
+            TintSource::Water => Some(info.water),
+            TintSource::Fixed(color) => Some(color),
+            _ => None,
+        }
+    }
+
     pub fn outline(
         &self,
         id: horizon_world::registry::BlockStateId,
@@ -286,6 +308,13 @@ impl SoloEngine {
     /// The canonical block states behind the local server's chunk packets.
     pub fn block_registry(&self) -> &'static BlockRegistry {
         self.pack.assets.registry
+    }
+
+    pub(super) fn builtin_registries(&self) -> Result<horizon_protocol::registry::Builtin> {
+        use horizon_protocol::registry::Builtin;
+        let path =
+            Builtin::find(&self.options.resources).ok_or("missing prepared item registry")?;
+        Ok(Builtin::load(&path)?)
     }
 
     pub fn geometry(&self) -> SoloGeometry {
