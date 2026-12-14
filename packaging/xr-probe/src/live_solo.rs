@@ -464,6 +464,16 @@ fn survival_ray_places_owned_block_then_mines_it() -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     let support = [0, -61, -2];
     let placed = [0, -60, -2];
+    let air = scene
+        .registry
+        .default_state("minecraft:air")
+        .context("fixture air state")?
+        .0 as i32;
+    let grass_block = scene
+        .registry
+        .default_state("minecraft:grass_block")
+        .context("fixture grass block state")?
+        .0 as i32;
     let dirt = scene
         .registry
         .default_state("minecraft:dirt")
@@ -547,6 +557,11 @@ fn survival_ray_places_owned_block_then_mines_it() -> Result<()> {
         );
         thread::park_timeout(Duration::from_millis(25));
     }
+    let view = scene.play.view().context("lost Solo world after mining")?;
+    anyhow::ensure!(
+        view.block(placed) == Some(air) && view.block(support) == Some(grass_block),
+        "mining must remove exactly the placed block, not the grass support"
+    );
     scene.play.stop().map_err(engine_error)?;
     Ok(())
 }
